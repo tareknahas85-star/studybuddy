@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { COMPS, COMP_ORDER } from '../lib/companions.ts'
 import type { CompId } from '../lib/companions.ts'
-import { squareAvatar } from '../lib/img.ts'
+import { saveAvatarToArchive } from '../lib/img.ts'
 import { uid } from '../lib/store.ts'
 import type { Gender, Student } from '../lib/store.ts'
 import { SUBJECT_COLOR } from '../lib/rewards.ts'
@@ -41,6 +41,7 @@ export function StudentForm({ onSave, submitLabel = 'احفظ' }: { onSave: (s: 
       goal: 3,
       canEdit: false,
       starCap: 3,
+      allowYoutube: false,
     })
   }
 
@@ -74,8 +75,8 @@ export function StudentForm({ onSave, submitLabel = 'احفظ' }: { onSave: (s: 
       <div className="field">
         الصورة
         <div className="av-pick">
-          <label className={`av-upload ${av.startsWith('data:') ? 'on' : ''}`} aria-label="ارفع صورة الطالب">
-            {av.startsWith('data:') ? <Avatar av={av} name={name || 'ع'} className="av-fill" /> : <Icon name="cam" size={28} sw={2} />}
+          <label className={`av-upload ${av.startsWith('data:') || av.startsWith('idb:') ? 'on' : ''}`} aria-label="ارفع صورة الطالب">
+            {av.startsWith('data:') || av.startsWith('idb:') ? <Avatar av={av} name={name || 'ع'} className="av-fill" /> : <Icon name="cam" size={28} sw={2} />}
             <input
               type="file"
               accept="image/*"
@@ -83,7 +84,7 @@ export function StudentForm({ onSave, submitLabel = 'احفظ' }: { onSave: (s: 
               onChange={(e) => {
                 const f = e.target.files?.[0]
                 e.target.value = ''
-                if (f) void squareAvatar(f).then((d) => d && setAv(d))
+                if (f) void saveAvatarToArchive(f).then((d) => d && setAv(d))
               }}
             />
           </label>

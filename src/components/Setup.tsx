@@ -1,9 +1,9 @@
 ﻿import { useState } from 'react'
-import { checkKey } from '../lib/ai.ts'
 import { COMP_ORDER } from '../lib/companions.ts'
 import { loadParent, saveParent } from '../lib/store.ts'
 import type { Student } from '../lib/store.ts'
 import { SEC_QUESTIONS, setPin, setSecurityQ } from '../lib/security.ts'
+import ApiKeyBox from './ApiKeyBox.tsx'
 import { StudentForm } from './forms.tsx'
 import { Companion, Icon, PinPad } from './ui.tsx'
 
@@ -43,9 +43,7 @@ export function Setup({ mode, start = 'pin', onFinish }: { mode: 'student' | 'pa
   const [pin1, setPin1] = useState('')
   const [q, setQ] = useState(SEC_QUESTIONS[0])
   const [ans, setAns] = useState('')
-  const [key, setKey] = useState('')
-  const [keyMsg, setKeyMsg] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [savedKey, setSavedKey] = useState(() => loadParent().geminiKey)
 
   const afterQ = () => (mode === 'student' ? setStep('key') : onFinish(null))
 
@@ -119,33 +117,21 @@ export function Setup({ mode, start = 'pin', onFinish }: { mode: 'student' | 'pa
   }
 
   if (step === 'key') {
-    const test = async () => {
-      setBusy(true)
-      setKeyMsg('')
-      const res = await checkKey(key)
-      setBusy(false)
-      if (!res.ok) {
-        setKeyMsg(res.error)
-        return
-      }
-      saveParent({ ...loadParent(), geminiKey: key.trim() })
-      setKeyMsg(`المفتاح شغّال (${res.data}) وانحفظ.`)
-    }
     return (
       <main className="screen paper setup">
-        <h1 className="display" style={{ margin: 0 }}>مفتاح جيميني المجاني</h1>
-        <p className="muted bold" style={{ margin: 0, lineHeight: 1.7 }}>
-          بدونو البحث وقراءة صفحات الكتب وصوت الرفيق ما بيشتغلوا. بتجيبو مجاناً من Google AI Studio، وبيضل على هالجهاز بس.
-        </p>
-        <input className="input ltr" value={key} onChange={(e) => setKey(e.target.value)} placeholder="AIza..." autoComplete="off" />
-        {keyMsg && <p className={keyMsg.startsWith('المفتاح شغّال') ? 'ok' : 'error'} role="status">{keyMsg}</p>}
-        <button type="button" className="btn mint" disabled={busy || key.trim().length < 20} onClick={() => void test()}>
-          {busy ? 'عم نفحص…' : 'افحص واحفظ'}
-        </button>
+        <h1 className="display" style={{ margin: 0 }}>مفتاح جيميني الخاص فيك</h1>
+        <ApiKeyBox
+          apiKey={savedKey}
+          setupMode
+          onSave={(k) => {
+            saveParent({ ...loadParent(), geminiKey: k })
+            setSavedKey(k)
+          }}
+        />
         <button type="button" className="btn yellow" onClick={() => setStep('student')}>
-          كمّل
+          {savedKey !== '' ? 'كمّل' : 'تخطّى هلق وجرّب الكتاب الجاهز'}
         </button>
-        <p className="muted" style={{ margin: 0, fontSize: 14 }}>فيك تتخطّى هالخطوة وتحطو لاحقاً من قسم الأهل.</p>
+        <p className="muted" style={{ margin: 0, fontSize: 14 }}>فيك تضيف أو تغيّر المفتاح بأي وقت من قسم الأهل.</p>
       </main>
     )
   }

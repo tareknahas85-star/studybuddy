@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { reexplain, storyFromLesson } from '../lib/ai.ts'
-import { PodcastSheet } from './LessonExtras.tsx'
+import { generateLessonExam, reexplain, storyFromLesson } from '../lib/ai.ts'
 import { COMPS } from '../lib/companions.ts'
 import type { CompMood } from '../lib/companions.ts'
-import type { Lesson, Memory, ReviewSeed, SignalKind, Student } from '../lib/store.ts'
+import { prepareExamRun } from '../lib/exam.ts'
+import type { ShuffledExamItem } from '../lib/exam.ts'
+import { openExternal } from '../lib/external.ts'
+import { sfxRight, sfxTap, sfxWin, sfxWrong } from '../lib/sfx.ts'
+import { lessonImages } from '../lib/store.ts'
+import type { ExamItem, Lesson, Memory, ReviewSeed, SignalKind, Student } from '../lib/store.ts'
 import LessonChat from './LessonChat.tsx'
+import { PodcastSheet } from './LessonExtras.tsx'
+import Scratchpad from './Scratchpad.tsx'
 import Shot from './Shot.tsx'
 import SpeakButton from './SpeakButton.tsx'
-import { AR, Companion, Icon, Sticker } from './ui.tsx'
+import { AR, Companion, Confetti, Icon, Sticker } from './ui.tsx'
 
 type Page = { t: 'intro' } | { t: 'step'; i: number } | { t: 'mcq'; i: number } | { t: 'spot' }
+type Phase = 'learn' | 'exam-intro' | 'exam' | 'exam-fail'
 
 export interface FinishInfo {
   sticker: string | null
@@ -31,11 +38,12 @@ interface Props {
   onAnswer: (skill: string, ok: boolean, tag: string, seed?: ReviewSeed) => void
   onSignal: (k: SignalKind) => void
   onTime: (sec: number) => void
-  onFinish: (lessonId: string, right: number, total: number, secs: number) => FinishInfo
+  onSaveExam?: (lessonId: string, exam: ExamItem[]) => void
+  onFinish: (lessonId: string, right: number, total: number, secs: number, examPassed: boolean) => FinishInfo
   onAlbum: () => void
 }
 
-/** الدرس كقصة قصيرة: صفحة بصفحة، سؤال بسؤال، والغلط مو عقوبة. */
+/** الدرس كقصة تفاعلية: شرح + تدريب، وبعدها امتحان فهم صعب ١٠٠٪ قبل الجائزة. */
 export default function LessonPlayer(p: Props) {
   const { student, memory, lesson, apiKey } = p
   const comp = COMPS[student.comp]
@@ -47,14 +55,16 @@ export default function LessonPlayer(p: Props) {
     return out
   }, [lesson])
 
+  const images = useMemo(() => lessonImages(lesson), [lesson])
+
+  const [phase, setPhase] = useState<Phase>('learn')
   const [idx, setIdx] = useState(0)
   const [alt, setAlt] = useState<Record<number, string>>({})
   const [altBusy, setAltBusy] = useState(false)
   const [altErr, setAltErr] = useState('')
-  const [tried, setTried] = useState<number[]>([])
-  const [solved, setSolved] = useState(false)
+  const [triedByPage, setTriedByPage] = useState<Record<number, number[]>>({})
+  const [solvedByPage, setSolvedByPage] = useState<Record<number, boolean>>({})
   const [shake, setShake] = useState<number | null>(null)
-  const [right, setRight] = useState(0)
   const [flip, setFlip] = useState(false)
   const [showPage, setShowPage] = useState(false)
   const [chat, setChat] = useState(false)
@@ -63,10 +73,24 @@ export default function LessonPlayer(p: Props) {
   const [storyBusy, setStoryBusy] = useState(false)
   const [storyErr, setStoryErr] = useState('')
   const [result, setResult] = useState<FinishInfo | null>(null)
+  const [padOpen, setPadOpen] = useState(false)
+
+  // حالة امتحان الإتقان النهائي
+  const [examPrepBusy, setExamPrepBusy] = useState(false)
+  const [examRun, setExamRun] = useState<ShuffledExamItem[]>([])
+  const [examIdx, setExamIdx] = useState(0)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [examAnswers, setExamAnswers] = useState<number[]>([])
+  const [examFails, setExamFails] = useState<ShuffledExamItem[]>([])
+  const [examScore, setExamScore] = useState({ right: 0, total: 0 })
+
   const last = useRef(Date.now())
   const activeRef = useRef(0)
   const timeRef = useRef(p.onTime)
   timeRef.current = p.onTime
+
+  const tried = triedByPage[idx] ?? []
+  const solved = solvedByPage[idx] === true
 
   const flush = () => {
     const sec = Math.min(120, Math.round((Date.now() - last.current) / 1000))
@@ -84,10 +108,36 @@ export default function LessonPlayer(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const goNext = () => {
+  const goPrev = () => {
+    if (idx <= 0) return
+    sfxTap()
     flush()
-    setTried([])
-    setSolved(false)
+    setShake(null)
+    setAltErr('')
+    setFlip(true)
+    setIdx(idx - 1)
+  }
+
+  const openExamGate = async () => {
+    sfxTap()
+    flush()
+    setPhase('exam-intro')
+    if ((!lesson.exam || lesson.exam.length < 2) && apiKey.trim() !== '') {
+      setExamPrepBusy(true)
+      const res = await generateLessonExam({
+        apiKey,
+        settings: { grade: student.grade, comp: student.comp, name: student.name },
+        memory,
+        lesson,
+      })
+      setExamPrepBusy(false)
+      if (res.ok) p.onSaveExam?.(lesson.id, res.data)
+    }
+  }
+
+  const goNext = () => {
+    sfxTap()
+    flush()
     setShake(null)
     setAltErr('')
     setFlip(true)
@@ -95,7 +145,52 @@ export default function LessonPlayer(p: Props) {
       setIdx(idx + 1)
       return
     }
-    setResult(p.onFinish(lesson.id, right, lesson.quiz.length, activeRef.current))
+    void openExamGate()
+  }
+
+  const startExam = () => {
+    sfxTap()
+    flush()
+    const run = prepareExamRun(lesson)
+    setExamRun(run)
+    setExamIdx(0)
+    setPicked(null)
+    setExamAnswers([])
+    setExamFails([])
+    setPhase('exam')
+  }
+
+  const confirmExamAnswer = () => {
+    if (picked === null) return
+    sfxTap()
+    flush()
+    const nextAnswers = [...examAnswers, picked]
+    if (examIdx + 1 < examRun.length) {
+      setExamAnswers(nextAnswers)
+      setExamIdx(examIdx + 1)
+      setPicked(null)
+      return
+    }
+    const wrongItems = examRun.filter((q, i) => nextAnswers[i] !== q.answer)
+    const rightCount = examRun.length - wrongItems.length
+    setExamScore({ right: rightCount, total: examRun.length })
+    if (wrongItems.length === 0) {
+      sfxWin()
+      setResult(p.onFinish(lesson.id, rightCount, examRun.length, activeRef.current, true))
+    } else {
+      sfxWrong()
+      setExamFails(wrongItems)
+      setPhase('exam-fail')
+    }
+  }
+
+  const backToExplain = () => {
+    sfxTap()
+    flush()
+    setPhase('learn')
+    setIdx(lesson.steps.length > 0 ? 1 : 0)
+    setShake(null)
+    setAltErr('')
   }
 
   const retryLine = (n: number): string => {
@@ -134,29 +229,40 @@ export default function LessonPlayer(p: Props) {
   }
 
   const answerMcq = (i: number, item: Lesson['quiz'][number]) => {
+    if (solved || tried.includes(i)) return
     const correct = item.answer
     const errs = item.errs
     if (i === correct) {
-      if (tried.length === 0) setRight((r) => r + 1)
+      sfxRight()
       p.onAnswer(lesson.title, tried.length === 0, '')
-      setSolved(true)
+      setSolvedByPage((prev) => ({ ...prev, [idx]: true }))
       setShake(null)
     } else {
-      p.onAnswer(lesson.title, false, errs?.[i] ?? '', { lessonId: lesson.id, q: item.q, options: item.options, answer: item.answer, why: item.why })
-      setTried([...tried, i])
+      sfxWrong()
+      p.onAnswer(lesson.title, false, errs?.[i] ?? '', {
+        lessonId: lesson.id,
+        q: item.q,
+        options: item.options,
+        answer: item.answer,
+        why: item.why,
+      })
+      setTriedByPage((prev) => ({ ...prev, [idx]: [...(prev[idx] ?? []), i] }))
       setShake(i)
       p.onSignal('hints')
     }
   }
 
   const answerSpot = (i: number, bad: number) => {
+    if (solved || tried.includes(i)) return
     if (i === bad) {
+      sfxRight()
       p.onAnswer(lesson.title, tried.length === 0, '')
-      setSolved(true)
+      setSolvedByPage((prev) => ({ ...prev, [idx]: true }))
       setShake(null)
     } else {
+      sfxWrong()
       p.onAnswer(lesson.title, false, 'ما راجع الخطوات منيح')
-      setTried([...tried, i])
+      setTriedByPage((prev) => ({ ...prev, [idx]: [...(prev[idx] ?? []), i] }))
       setShake(i)
     }
   }
@@ -164,9 +270,13 @@ export default function LessonPlayer(p: Props) {
   if (result) {
     return (
       <main className="screen paper">
+        <Confetti />
         <div className="done-wrap">
+          <span className="exam-banner">
+            <Icon name="trophy" size={18} /> علامة كاملة ١٠٠٪ بالامتحان!
+          </span>
           <Companion id={student.comp} acc={student.acc} size={120} mood="cheer" cls="bounce" />
-          <h2 className="display">{result.fresh ? (result.sticker ? 'ستيكر جديد لدفترك!' : 'برافو، خلّصت الدرس!') : 'راجعت الدرس، برافو!'}</h2>
+          <h2 className="display">{result.fresh ? (result.sticker ? 'ستيكر جديد لدفترك!' : 'برافو، أثبتّ فهمك ١٠٠٪!') : 'نجحت بالامتحان من جديد، بطل!'}</h2>
           {result.fresh && result.sticker && (
             <div className="reward">
               <Sticker id={result.sticker} size={130} rot={-10} />
@@ -185,7 +295,7 @@ export default function LessonPlayer(p: Props) {
           )}
           {result.stars > 0 && (
             <div className="muted bold" style={{ fontSize: 18 }}>
-              +{AR(result.stars)} {result.stars === 1 ? 'نجمة' : 'نجمات'} ({AR(right)} من {AR(lesson.quiz.length)} صح من أول مرة)
+              +{AR(result.stars)} {result.stars === 1 ? 'نجمة' : 'نجمات'} ({AR(examScore.right)} من {AR(examScore.total)} صح بالامتحان)
             </div>
           )}
           {result.fresh && result.stars === 0 && result.noStars && (
@@ -199,34 +309,35 @@ export default function LessonPlayer(p: Props) {
               {comp.lines.rest}
             </div>
           )}
-          {apiKey.trim() !== '' && (story !== '' ? (
-            <div className="why" style={{ maxWidth: 320 }}>
-              {story}
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="btn small"
-              disabled={storyBusy}
-              onClick={() => {
-                setStoryBusy(true)
-                setStoryErr('')
-                void storyFromLesson({
-                  apiKey,
-                  settings: { grade: student.grade, comp: student.comp, name: student.name },
-                  memory,
-                  lessonTitle: lesson.title,
-                  facts: [lesson.summary, ...lesson.steps].filter((x) => x !== '').join(' '),
-                }).then((r) => {
-                  setStoryBusy(false)
-                  if (r.ok) setStory(r.data)
-                  else setStoryErr(r.error)
-                })
-              }}
-            >
-              {storyBusy ? '…' : 'احكيلي قصة من الدرس'}
-            </button>
-          ))}
+          {apiKey.trim() !== '' &&
+            (story !== '' ? (
+              <div className="why" style={{ maxWidth: 320 }}>
+                {story}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn small"
+                disabled={storyBusy}
+                onClick={() => {
+                  setStoryBusy(true)
+                  setStoryErr('')
+                  void storyFromLesson({
+                    apiKey,
+                    settings: { grade: student.grade, comp: student.comp, name: student.name },
+                    memory,
+                    lessonTitle: lesson.title,
+                    facts: [lesson.summary, ...lesson.steps].filter((x) => x !== '').join(' '),
+                  }).then((r) => {
+                    setStoryBusy(false)
+                    if (r.ok) setStory(r.data)
+                    else setStoryErr(r.error)
+                  })
+                }}
+              >
+                {storyBusy ? '…' : 'احكيلي قصة من الدرس'}
+              </button>
+            ))}
           {storyErr && (
             <p className="error" role="alert">
               {storyErr}
@@ -245,177 +356,329 @@ export default function LessonPlayer(p: Props) {
     )
   }
 
-  const page = pages[idx]
-  const spoken = [lesson.summary, ...lesson.steps].filter((x) => x !== '').join('. ')
-  const mood: CompMood = solved ? 'cheer' : tried.length > 0 ? 'think' : 'happy'
-  const nextLabel = idx + 1 < pages.length ? 'الصفحة الجاية' : 'خلّصنا'
-  const ytHref = `https://www.youtube.com/results?search_query=${encodeURIComponent(lesson.videoQuery || `${lesson.subject} ${lesson.title}`)}`
-
-  const chatBtn =
-    apiKey.trim() !== '' ? (
-      <button type="button" className="btn small" onClick={() => setChat(true)}>
-        <Icon name="smile" size={20} /> ناقش {comp.name} بالدرس
-      </button>
-    ) : null
-
   let body: React.ReactNode = null
-  if (page.t === 'intro') {
+  let pct = Math.round(((idx + 1) / (pages.length + 1)) * 100)
+
+  if (phase === 'exam-intro') {
+    pct = 90
     body = (
-      <>
-        <div className="intro">
-          <Companion id={student.comp} acc={student.acc} size={150} cls="bounce" mood="happy" />
-          <div className="bubble" style={{ width: '100%' }}>
-            {lesson.summary || lesson.title}
-          </div>
-        </div>
-        <SpeakButton key="intro" text={spoken} apiKey={apiKey} voice={student.voice} name={comp.name} onPlay={() => p.onSignal('voice')} />
-        {chatBtn}
-        {apiKey.trim() !== '' && (
-          <button type="button" className="btn small" onClick={() => setPod(true)}>
-            <Icon name="speaker" size={20} /> بودكاست الدرس
-          </button>
-        )}
-        {lesson.imageId !== '' && (
-          <div className="stack" style={{ gap: 8 }}>
-            <button type="button" className="btn small" onClick={() => setShowPage(!showPage)}>
-              <Icon name="img" size={20} /> {showPage ? 'خبّي الصفحة' : 'شوف الصفحة'}
-            </button>
-            {showPage && (
-              <div className="taped-photo">
-                <div className="tape" style={{ top: -10, left: '30%', transform: 'rotate(-4deg)' }} />
-                <Shot id={lesson.imageId} className="" alt={`صفحة ${lesson.title}`} />
-              </div>
-            )}
-          </div>
-        )}
-        <div className="page-foot">
-          <a className="btn" href={ytHref} target="_blank" rel="noreferrer noopener" onClick={() => p.onSignal('video')}>
-            <Icon name="play" size={20} /> فيديو
-          </a>
-          <button type="button" className="btn yellow" onClick={goNext}>
-            يلا <Icon name="fwd" size={20} sw={2.8} />
-          </button>
-        </div>
-      </>
-    )
-  } else if (page.t === 'step') {
-    const text = alt[page.i] ?? lesson.steps[page.i]
-    body = (
-      <>
+      <div className="exam-card">
+        <span className="exam-banner">
+          <Icon name="trophy" size={18} /> التحدّي النهائي
+        </span>
         <div className="say-row">
-          <Companion id={student.comp} acc={student.acc} size={70} mood={altBusy ? 'think' : 'happy'} />
-          <div className="bubble grow">{altBusy ? 'لحظة، عم فكّر بطريقة تانية…' : text}</div>
+          <Companion id={student.comp} acc={student.acc} size={86} mood="cheer" cls="bounce" />
+          <div className="bubble grow">
+            هلق وقت الجد يا بطل! جاوب على كل أسئلة الفحص صح ١٠٠٪ بلا تلميحات لتفتح الجايزة والنجوم. إذا غلطت بسؤال، منرجع منراجع الشرح سوا!
+          </div>
         </div>
-        <SpeakButton
-          key={`s${page.i}${alt[page.i] ? 'a' : ''}`}
-          text={text}
-          apiKey={apiKey}
-          voice={student.voice}
-          name={comp.name}
-          onPlay={() => p.onSignal('voice')}
-        />
-        {chatBtn}
-        {altErr && (
-          <p className="error" role="alert">
-            {altErr}
+        {examPrepBusy ? (
+          <p className="muted bold" style={{ margin: 0, textAlign: 'center' }}>
+            عم نحضّر أسئلة التحدّي الصعبة…
           </p>
+        ) : (
+          <div className="page-foot">
+            <button type="button" className="btn" onClick={backToExplain}>
+              <Icon name="back" size={20} /> راجع الشرح الأول
+            </button>
+            <button type="button" className="btn yellow" onClick={startExam}>
+              بلّش الامتحان 🔥
+            </button>
+          </div>
         )}
-        <div className="page-foot">
-          <button type="button" className="btn" onClick={() => void explainAgain(page.i)} disabled={altBusy}>
-            {alt[page.i] ? 'الشرح الأصلي' : 'ما فهمت، اشرح غير شكل'}
-          </button>
-          <button type="button" className="btn yellow" onClick={goNext}>
-            فهمت <Icon name="check" size={20} sw={2.8} />
-          </button>
-        </div>
-      </>
+      </div>
     )
-  } else if (page.t === 'mcq') {
-    const item = lesson.quiz[page.i]
+  } else if (phase === 'exam') {
+    const q = examRun[examIdx]
+    pct = Math.round(((pages.length + (examIdx + 1) / Math.max(1, examRun.length)) / (pages.length + 1)) * 100)
     body = (
       <>
+        <span className="exam-banner">
+          <Icon name="shield" size={18} /> امتحان الفهم — سؤال {AR(examIdx + 1)} من {AR(examRun.length)} (مطلوب ١٠٠٪)
+        </span>
         <div className="say-row">
-          <Companion id={student.comp} acc={student.acc} size={64} mood={mood} />
-          <div className="bubble grow">{item.q}</div>
+          <Companion id={student.comp} acc={student.acc} size={64} mood="think" />
+          <div className="bubble grow">{q.q}</div>
         </div>
         <div className="opts">
-          {item.options.map((o, i) => {
-            const wrong = tried.includes(i)
-            const ok = solved && i === item.answer
-            return (
-              <button
-                key={o}
-                type="button"
-                className={`opt ${wrong ? 'wrong' : ''} ${ok ? 'right' : ''} ${shake === i ? 'shake' : ''}`}
-                disabled={wrong || solved}
-                onClick={() => answerMcq(i, item)}
-              >
-                <span>{o}</span>
-                {ok && <Icon name="check" size={24} sw={3} />}
-              </button>
-            )
-          })}
-        </div>
-        {!solved && tried.length > 0 && (
-          <div className="hint">
-            <Icon name="bulb" size={20} /> {retryLine(tried.length)}
-          </div>
-        )}
-        {solved && (
-          <>
-            <div className="why">
-              <b>{comp.lines.win}</b> {item.why}
-            </div>
-            <div className="page-foot">
-              <button type="button" className="btn yellow" onClick={goNext}>
-                {nextLabel} <Icon name="fwd" size={20} sw={2.8} />
-              </button>
-            </div>
-          </>
-        )}
-      </>
-    )
-  } else if (lesson.spot) {
-    const sp = lesson.spot
-    body = (
-      <>
-        <div className="say-row">
-          <Companion id={student.comp} acc={student.acc} size={64} mood={solved ? 'wow' : 'think'} />
-          <div className="bubble grow">{sp.q}</div>
-        </div>
-        <div className="spot-lines">
-          {sp.lines.map((l, i) => (
+          {q.options.map((o, i) => (
             <button
-              key={l}
+              key={`${examIdx}-${i}`}
               type="button"
-              className={`spot-line ${solved && i === sp.bad ? 'right' : ''} ${tried.includes(i) ? 'wrong' : ''} ${shake === i ? 'shake' : ''}`}
-              disabled={solved || tried.includes(i)}
-              onClick={() => answerSpot(i, sp.bad)}
+              className={`opt ${picked === i ? 'picked' : ''}`}
+              aria-pressed={picked === i}
+              onClick={() => {
+                sfxTap()
+                setPicked(i)
+              }}
             >
-              <span className="n">{AR(i + 1)}</span>
-              <span>{l}</span>
+              <span>{o}</span>
+              {picked === i && <Icon name="check" size={22} sw={2.8} />}
             </button>
           ))}
         </div>
-        {!solved && tried.length > 0 && (
-          <div className="hint">
-            <Icon name="bulb" size={20} /> هاي الخطوة صح. {retryLine(tried.length)}
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            sfxTap()
+            setPadOpen((v) => !v)
+          }}
+        >
+          ✏️ {padOpen ? 'خبّي لوح الحل' : 'لوح مسودة للحل بإيدك'}
+        </button>
+        {padOpen && <Scratchpad key={`pad-${phase}-${idx}-${examIdx}`} />}
+        <div className="page-foot">
+          <button type="button" className="btn yellow" disabled={picked === null} onClick={confirmExamAnswer}>
+            {examIdx + 1 < examRun.length ? 'ثبّت الجواب التالي' : 'سلّم الامتحان 🎯'}
+          </button>
+        </div>
+      </>
+    )
+  } else if (phase === 'exam-fail') {
+    pct = 85
+    const uniqueFocus = [...new Set(examFails.map((w) => w.focus))]
+    body = (
+      <div className="exam-card">
+        <span className="exam-banner" style={{ background: 'var(--peach)' }}>
+          جبت {AR(examScore.right)} من {AR(examScore.total)} — الجايزة بدها ١٠٠٪!
+        </span>
+        <div className="say-row">
+          <Companion id={student.comp} acc={student.acc} size={82} mood="think" />
+          <div className="bubble grow">
+            لسا في فكرة بدها تثبيت قبل ما تاخد الجايزة! ارجع للشرح بتركيز، وبعدها ارجع جيب العلامة الكاملة.
           </div>
-        )}
-        {solved && (
-          <>
-            <div className="why">
-              <b>{comp.lines.win}</b> {sp.why}
+        </div>
+        <div className="warn-box">
+          <b>راجع هالنقاط بالشرح:</b>
+          <ul className="exam-fail-list">
+            {uniqueFocus.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+        <button type="button" className="btn yellow" onClick={backToExplain}>
+          <Icon name="book" size={20} /> ارجع لمرحلة الشرح وافهم الدرس
+        </button>
+      </div>
+    )
+  } else {
+    const page = pages[idx]
+    const spoken = [lesson.summary, ...lesson.steps].filter((x) => x !== '').join('. ')
+    const mood: CompMood = solved ? 'cheer' : tried.length > 0 ? 'think' : 'happy'
+    const nextLabel = idx + 1 < pages.length ? 'الصفحة الجاية' : 'فوت عالامتحان النهائي 🏆'
+    const ytHref = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${lesson.videoQuery || `${lesson.subject} ${lesson.title}`} للأطفال شرح مبسط`)}`
+
+    const chatBtn =
+      apiKey.trim() !== '' ? (
+        <button type="button" className="btn small" onClick={() => setChat(true)}>
+          <Icon name="smile" size={20} /> ناقش {comp.name} بالدرس
+        </button>
+      ) : null
+
+    const prevBtn =
+      idx > 0 ? (
+        <button type="button" className="btn" onClick={goPrev}>
+          <Icon name="back" size={20} sw={2.6} /> السابق
+        </button>
+      ) : null
+
+    if (page.t === 'intro') {
+      body = (
+        <>
+          <div className="intro">
+            <Companion id={student.comp} acc={student.acc} size={140} cls="bounce" mood="happy" />
+            <div className="bubble" style={{ width: '100%' }}>
+              {lesson.summary || lesson.title}
             </div>
-            <div className="page-foot">
+          </div>
+          <SpeakButton key="intro" text={spoken} apiKey={apiKey} voice={student.voice} name={comp.name} onPlay={() => p.onSignal('voice')} />
+          {chatBtn}
+          {apiKey.trim() !== '' && (
+            <button type="button" className="btn small" onClick={() => setPod(true)}>
+              <Icon name="speaker" size={20} /> بودكاست الدرس
+            </button>
+          )}
+          {images.length > 0 && (
+            <div className="stack" style={{ gap: 8 }}>
+              <button type="button" className="btn small" onClick={() => setShowPage(!showPage)}>
+                <Icon name="img" size={20} /> {showPage ? 'خبّي الصفحات' : images.length === 1 ? 'شوف الصفحة' : `شوف الصفحات (${AR(images.length)})`}
+              </button>
+              {showPage && (
+                <div className="stack" style={{ gap: 12 }}>
+                  {images.map((imgId, i) => (
+                    <div className="taped-photo" key={imgId}>
+                      <div className="tape" style={{ top: -10, left: '30%', transform: 'rotate(-4deg)' }} />
+                      <Shot id={imgId} alt={images.length === 1 ? `صفحة ${lesson.title}` : `صفحة ${AR(i + 1)} من ${lesson.title}`} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="page-foot">
+            {student.allowYoutube === true && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  p.onSignal('video')
+                  openExternal(ytHref)
+                }}
+              >
+                <Icon name="play" size={20} /> فيديو
+              </button>
+            )}
+            <button type="button" className="btn yellow" onClick={goNext}>
+              يلا <Icon name="fwd" size={20} sw={2.8} />
+            </button>
+          </div>
+        </>
+      )
+    } else if (page.t === 'step') {
+      const text = alt[page.i] ?? lesson.steps[page.i]
+      body = (
+        <>
+          <div className="say-row">
+            <Companion id={student.comp} acc={student.acc} size={70} mood={altBusy ? 'think' : 'happy'} />
+            <div className="bubble grow">{altBusy ? 'لحظة، عم فكّر بطريقة تانية…' : text}</div>
+          </div>
+          <SpeakButton
+            key={`s${page.i}${alt[page.i] ? 'a' : ''}`}
+            text={text}
+            apiKey={apiKey}
+            voice={student.voice}
+            name={comp.name}
+            onPlay={() => p.onSignal('voice')}
+          />
+          {chatBtn}
+          <button type="button" className="btn small" onClick={() => void explainAgain(page.i)} disabled={altBusy}>
+            <Icon name="bulb" size={18} /> {alt[page.i] ? 'الشرح الأصلي' : 'ما فهمت، اشرح غير شكل'}
+          </button>
+          {altErr && (
+            <p className="error" role="alert">
+              {altErr}
+            </p>
+          )}
+          <div className="page-foot">
+            {prevBtn}
+            <button type="button" className="btn yellow" onClick={goNext}>
+              {idx + 1 < pages.length ? 'فهمت' : 'فوت عالامتحان النهائي 🏆'} <Icon name="check" size={20} sw={2.8} />
+            </button>
+          </div>
+        </>
+      )
+    } else if (page.t === 'mcq') {
+      const item = lesson.quiz[page.i]
+      body = (
+        <>
+          <div className="say-row">
+            <Companion id={student.comp} acc={student.acc} size={64} mood={mood} />
+            <div className="bubble grow">{item.q}</div>
+          </div>
+          <div className="opts">
+            {item.options.map((o, i) => {
+              const wrong = tried.includes(i)
+              const ok = solved && i === item.answer
+              return (
+                <button
+                  key={o}
+                  type="button"
+                  className={`opt ${wrong ? 'wrong' : ''} ${ok ? 'right' : ''} ${shake === i ? 'shake' : ''}`}
+                  disabled={wrong || solved}
+                  onClick={() => answerMcq(i, item)}
+                >
+                  <span>{o}</span>
+                  {ok && <Icon name="check" size={24} sw={3} />}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              sfxTap()
+              setPadOpen((v) => !v)
+            }}
+          >
+            ✏️ {padOpen ? 'خبّي لوح الحل' : 'لوح مسودة للحل بإيدك'}
+          </button>
+          {padOpen && <Scratchpad key={`pad-${phase}-${idx}-${examIdx}`} />}
+          {!solved && tried.length > 0 && (
+            <div className="hint">
+              <Icon name="bulb" size={20} /> {retryLine(tried.length)}
+            </div>
+          )}
+          {solved && (
+            <div className="why">
+              <b>{comp.lines.win}</b> {item.why}
+            </div>
+          )}
+          <div className="page-foot">
+            {prevBtn}
+            {solved && (
               <button type="button" className="btn yellow" onClick={goNext}>
                 {nextLabel} <Icon name="fwd" size={20} sw={2.8} />
               </button>
+            )}
+          </div>
+        </>
+      )
+    } else if (lesson.spot) {
+      const sp = lesson.spot
+      body = (
+        <>
+          <div className="say-row">
+            <Companion id={student.comp} acc={student.acc} size={64} mood={solved ? 'wow' : 'think'} />
+            <div className="bubble grow">{sp.q}</div>
+          </div>
+          <div className="spot-lines">
+            {sp.lines.map((l, i) => (
+              <button
+                key={l}
+                type="button"
+                className={`spot-line ${solved && i === sp.bad ? 'right' : ''} ${tried.includes(i) ? 'wrong' : ''} ${shake === i ? 'shake' : ''}`}
+                disabled={solved || tried.includes(i)}
+                onClick={() => answerSpot(i, sp.bad)}
+              >
+                <span className="n">{AR(i + 1)}</span>
+                <span>{l}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              sfxTap()
+              setPadOpen((v) => !v)
+            }}
+          >
+            ✏️ {padOpen ? 'خبّي لوح الحل' : 'لوح مسودة للحل بإيدك'}
+          </button>
+          {padOpen && <Scratchpad key={`pad-${phase}-${idx}-${examIdx}`} />}
+          {!solved && tried.length > 0 && (
+            <div className="hint">
+              <Icon name="bulb" size={20} /> هاي الخطوة صح. {retryLine(tried.length)}
             </div>
-          </>
-        )}
-      </>
-    )
+          )}
+          {solved && (
+            <div className="why">
+              <b>{comp.lines.win}</b> {sp.why}
+            </div>
+          )}
+          <div className="page-foot">
+            {prevBtn}
+            {solved && (
+              <button type="button" className="btn yellow" onClick={goNext}>
+                {nextLabel} <Icon name="fwd" size={20} sw={2.8} />
+              </button>
+            )}
+          </div>
+        </>
+      )
+    }
   }
 
   return (
@@ -433,13 +696,17 @@ export default function LessonPlayer(p: Props) {
           <Icon name="back" size={22} sw={2.6} />
         </button>
         <div className="display lesson-name">{lesson.title}</div>
-        <div className="tabs" role="img" aria-label={`صفحة ${AR(idx + 1)} من ${AR(pages.length)}`}>
+        <div className="tabs" role="img" aria-label={phase === 'learn' ? `صفحة ${AR(idx + 1)} من ${AR(pages.length)}` : 'الامتحان النهائي'}>
           {pages.map((_, i) => (
-            <span key={i} className={`tab ${i < idx ? 'done' : i === idx ? 'now' : ''}`} />
+            <span key={i} className={`tab ${phase !== 'learn' || i < idx ? 'done' : i === idx ? 'now' : ''}`} />
           ))}
+          <span className={`tab boss ${phase !== 'learn' ? 'now' : ''}`} title="الامتحان النهائي" />
         </div>
       </div>
-      <div className={`page paper ${flip ? 'flip' : ''}`} key={idx}>
+      <div className="lesson-prog" aria-hidden="true">
+        <div className="lesson-prog-bar" style={{ width: `${pct}%` }} />
+      </div>
+      <div className={`page paper ${flip ? 'flip' : ''}`} key={`${phase}-${idx}-${examIdx}`}>
         {body}
       </div>
       {chat && (

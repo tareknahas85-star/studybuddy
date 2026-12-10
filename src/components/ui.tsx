@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { loadImageUrl } from '../lib/archive.ts'
 import { companionSvg } from '../lib/companions.ts'
 import type { Acc, CompId, CompMood } from '../lib/companions.ts'
 import { stickerSvg } from '../lib/rewards.ts'
@@ -39,6 +40,11 @@ const ICONS = {
   play: '<path d="M7 4l13 8-13 8z"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  trophy: '<path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3M12 14v5M8 20h8"/>',
+  flame: '<path d="M12 3c3 3.5 5 6.3 5 9.5a5 5 0 0 1-10 0c0-2 1-4 2.5-5.5 0 2 1 3 2.5 3 .5-2.5 0-5 0-7z"/>',
+  sparkles: '<path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z"/><path d="M5 16l.8 2.2L8 19l-2.2.8L5 22l-.8-2.2L2 19l2.2-.8z"/>',
+  shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
+  mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
 } as const
 
 export type IconName = keyof typeof ICONS
@@ -96,10 +102,30 @@ export function Sticker({ id, size = 60, rot = -8 }: { id: string; size?: number
 const AV_COLORS: Record<string, string> = { a: '#FFE36E', b: '#9BE3C4', c: '#8FC9FF', d: '#B8A6FF' }
 export const AVATAR_KEYS = ['lily', 'roy', 'a', 'b', 'c', 'd']
 
-/** صورة الطالب: صورة مدمجة (ليلي/روي) أو حرف ملوّن. */
+/** صورة الطالب: صورة مدمجة (ليلي/روي) أو محفوظة بـIndexedDB أو حرف ملوّن. */
 export function Avatar({ av, name, className = 'av' }: { av: string; name: string; className?: string }) {
+  const idbId = av.startsWith('idb:') ? av.slice(4) : ''
+  const [idbUrl, setIdbUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (idbId === '') {
+      setIdbUrl(null)
+      return
+    }
+    let live = true
+    void loadImageUrl(idbId).then((u) => {
+      if (live) setIdbUrl(u)
+    })
+    return () => {
+      live = false
+    }
+  }, [idbId])
+
   if (av.startsWith('data:image/')) {
     return <img className={className} src={av} alt="" />
+  }
+  if (idbId !== '' && idbUrl) {
+    return <img className={className} src={idbUrl} alt="" />
   }
   if (av === 'lily' || av === 'roy') {
     return <img className={className} src={av === 'lily' ? lilyAvatar : royAvatar} alt="" />
@@ -228,4 +254,25 @@ export function PinPad({
 export function dayLabel(key: string): string {
   const names = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت']
   return names[new Date(`${key}T12:00:00`).getDay()]
+}
+
+const CONFETTI_COLORS = ['#FF8FA3', '#FFE36E', '#9BE3C4', '#8FC9FF', '#B8A6FF', '#FFB680']
+
+/** احتفال بصري خفيف بالنجاح الكامل بالامتحان. */
+export function Confetti() {
+  return (
+    <div className="confetti" aria-hidden="true">
+      {Array.from({ length: 22 }, (_, i) => (
+        <span
+          key={i}
+          style={{
+            left: `${(i * 4.5 + 3) % 96}%`,
+            background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+            animationDelay: `${(i % 7) * 0.09}s`,
+            animationDuration: `${1.5 + (i % 4) * 0.25}s`,
+          }}
+        />
+      ))}
+    </div>
+  )
 }

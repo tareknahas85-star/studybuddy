@@ -19,7 +19,10 @@ export function UpdateBanner({ info, onLater }: { info: UpdateInfo; onLater: () 
       {more && info.notes !== '' && <div className="report">{info.notes}</div>}
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <button type="button" className="btn yellow grow" onClick={() => openUpdate(info)}>
-          نزّل التحديث
+          نزّل التحديث فوراً
+        </button>
+        <button type="button" className="btn small" onClick={() => openExternal(info.page)}>
+          صفحة الإصدار
         </button>
         {info.notes !== '' && (
           <button type="button" className="btn small" onClick={() => setMore(!more)}>
@@ -34,8 +37,14 @@ export function UpdateBanner({ info, onLater }: { info: UpdateInfo; onLater: () 
   )
 }
 
-/** "عن التطبيق": رقم النسخة وزر فحص التحديثات يدوياً. */
-export function AboutPanel({ onCheck }: { onCheck: () => Promise<{ error: string; found: boolean }> }) {
+/** "عن التطبيق": رقم النسخة وزر فحص التحديثات يدوياً والتنزيل الفوري. */
+export function AboutPanel({
+  update,
+  onCheck,
+}: {
+  update: UpdateInfo | null
+  onCheck: () => Promise<{ error: string; found: boolean }>
+}) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [ok, setOk] = useState(true)
@@ -64,12 +73,26 @@ export function AboutPanel({ onCheck }: { onCheck: () => Promise<{ error: string
           void onCheck().then((r) => {
             setBusy(false)
             setOk(r.error === '')
-            setMsg(r.error !== '' ? r.error : r.found ? 'في نسخة جديدة! شوفها بالبانر فوق.' : 'إنت على آخر نسخة.')
+            setMsg(r.error !== '' ? r.error : r.found ? 'لقينا نسخة جديدة جاهزة للتنزيل فوراً!' : 'إنت على آخر نسخة.')
           })
         }}
       >
         {busy ? 'عم نفحص…' : 'تحقق من وجود تحديث'}
       </button>
+      {update && (
+        <div className="update" role="status" style={{ margin: 0 }}>
+          <b>النسخة الجديدة: {update.version}</b>
+          {update.notes !== '' && <div className="report">{update.notes}</div>}
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <button type="button" className="btn yellow grow" onClick={() => openUpdate(update)}>
+              نزّل التحديث {update.version} فوراً
+            </button>
+            <button type="button" className="btn small" onClick={() => openExternal(update.page)}>
+              صفحة الإصدار
+            </button>
+          </div>
+        </div>
+      )}
       {msg && (
         <p className={ok ? 'ok' : 'error'} role="status">
           {msg}

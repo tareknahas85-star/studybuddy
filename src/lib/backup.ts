@@ -12,6 +12,7 @@ import type { SkinId } from './rewards.ts'
 import {
   DEFAULT_MEMORY,
   DEFAULT_PROGRESS,
+  lessonImages,
   loadBooks,
   loadHomework,
   loadLessons,
@@ -50,6 +51,7 @@ export async function exportStudent(id: string): Promise<{ ok: boolean; error: s
   const student = loadStudents().find((s) => s.id === id)
   if (!student) return { ok: false, error: 'ما لقينا الطالب.' }
   const lessons = loadLessons(id)
+  const hw = loadHomework(id)
   const payload: Payload = {
     v: FORMAT,
     app: 'studybuddy',
@@ -59,13 +61,16 @@ export async function exportStudent(id: string): Promise<{ ok: boolean; error: s
     books: loadBooks(id),
     lessons,
     memory: loadMemory(id),
-    hw: loadHomework(id),
+    hw,
   }
   const zip = new JSZip()
   zip.file('data.json', JSON.stringify(payload))
   zip.file('README.txt', 'StudyBuddy: نسخة احتياطية لبيانات طالب. بتستوردها من قسم الأهل ← استيراد بيانات طالب.')
-  const imageIds = [...new Set(lessons.map((l) => l.imageId).filter((x) => x !== ''))]
-  for (const imgId of imageIds) {
+  const allIds = new Set<string>()
+  for (const l of lessons) for (const imgId of lessonImages(l)) allIds.add(imgId)
+  for (const h of hw) if (h.photoId) allIds.add(h.photoId)
+  if (student.av.startsWith('idb:')) allIds.add(student.av.slice(4))
+  for (const imgId of allIds) {
     const blob = await loadImageBlob(imgId)
     if (blob) zip.file(`images/${imgId}`, blob)
   }
@@ -112,6 +117,7 @@ function clean(o: Partial<Payload>): Payload {
     goal: typeof s.goal === 'number' ? s.goal : 3,
     canEdit: s.canEdit === true,
     starCap: typeof s.starCap === 'number' ? s.starCap : 3,
+    allowYoutube: s.allowYoutube === true,
   }
   return {
     v: FORMAT,
@@ -152,20 +158,44 @@ export async function applyBackup(b: ParsedBackup, asCopy: boolean): Promise<Stu
   const p = b.payload
   const newId = asCopy ? uid() : p.student.id
   const imgIds = new Map<string, string>()
-  for (const l of p.lessons) {
-    if (l.imageId !== '' && b.images.has(l.imageId) && !imgIds.has(l.imageId)) imgIds.set(l.imageId, asCopy ? uid() : l.imageId)
+  const registerImg = (id?: string) => {
+    if (id && id !== '' && b.images.has(id) && !imgIds.has(id)) {
+      imgIds.set(id, asCopy ? uid() : id)
+    }
   }
+  for (const l of p.lessons) {
+    for (const id of lessonImages(l)) registerImg(id)
+  }
+  for (const h of p.hw) registerImg(h.photoId)
+  if (p.student.av.startsWith('idb:')) registerImg(p.student.av.slice(4))
+
   for (const [oldId, newImg] of imgIds) {
     const blob = b.images.get(oldId)
     if (blob) await saveImage(newImg, blob)
   }
-  const lessons: Lesson[] = p.lessons.map((l) => ({ ...l, imageId: imgIds.get(l.imageId) ?? '' }))
+  const lessons: Lesson[] = p.lessons.map((l) => {
+    const mapped = lessonImages(l).map((id) => imgIds.get(id) ?? '').filter((x) => x !== '')
+    return {
+      ...l,
+      imageId: mapped[0] ?? '',
+      imageIds: mapped.length > 0 ? mapped : undefined,
+    }
+  })
+  const hw: Homework[] = p.hw.map((h) => ({
+    ...h,
+    photoId: h.photoId ? imgIds.get(h.photoId) ?? undefined : undefined,
+  }))
+  let av = p.student.av
+  if (av.startsWith('idb:')) {
+    const mappedAv = imgIds.get(av.slice(4))
+    av = mappedAv ? `idb:${mappedAv}` : 'a'
+  }
   saveProgress(newId, p.progress)
   saveBooks(newId, p.books)
   saveLessons(newId, lessons)
   saveMemory(newId, p.memory)
-  saveHomework(newId, p.hw)
-  return { ...p.student, id: newId, name: asCopy ? `${p.student.name} (نسخة)` : p.student.name }
+  saveHomework(newId, hw)
+  return { ...p.student, id: newId, av, name: asCopy ? `${p.student.name} (نسخة)` : p.student.name }
 }
 
 // ---------- نسخة التطبيق القديم (StudyBuddy 50.x): ملف JSON فيه الطالب والدروس والصور ----------
@@ -181,6 +211,8 @@ function normLesson(l: Partial<Lesson>): Lesson {
     hints: Array.isArray(l.hints) ? l.hints.filter((x) => typeof x === 'string') : [],
     quiz,
     spot: l.spot && typeof l.spot === 'object' ? l.spot : undefined,
+    exam: Array.isArray(l.exam) ? l.exam.filter((e) => e && Array.isArray(e.options) && e.options.length >= 2) : undefined,
+    examAttempts: typeof l.examAttempts === 'number' ? l.examAttempts : undefined,
     videoQuery: typeof l.videoQuery === 'string' ? l.videoQuery : '',
     imageId: typeof l.imageId === 'string' ? l.imageId : '',
     createdAt: typeof l.createdAt === 'number' ? l.createdAt : Date.now(),

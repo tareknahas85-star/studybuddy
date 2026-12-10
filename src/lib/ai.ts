@@ -1,7 +1,7 @@
 // الذكاء الاصطناعي: كل طلب بينطلق من جهاز الطفل لمفتاح ولي الأمر مباشرة —
 // ما في سيرفر بيشوف الصور، ولا مفتاح مشترك بين الناس.
 import { bumpUsage } from './usage.ts'
-import type { QuizItem, Spot, Student, Memory } from './store.ts'
+import type { ExamItem, Lesson, QuizItem, Spot, Student, Memory } from './store.ts'
 import { learningStyle, memoryBrief, subjectReads } from './store.ts'
 import { COMPS } from './companions.ts'
 
@@ -12,13 +12,52 @@ const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta'
 
 /**
  * أسماء الموديلات المجانية عند جوجل بتتغيّر كل فترة:
- * موديلات 2.5 صارت ترجّع 404 لمشاريع جديدة، والمجاني الحالي هو 3.x Flash.
- * فبنجرّب بالترتيب، وأول موديل بيشتغل بينحفظ للجلسة كلها.
+ * منحفظ آخر موديل اشتغل بنجاح لمدة ٧ أيام بـ localStorage عشان ما نضيّع محاولات بأول الجلسة.
  */
-const MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-2.5-flash']
-let modelIdx = 0
+const DEFAULT_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+]
+const MODEL_CACHE_KEY = 'sb.model.v1'
+const MODEL_TTL_MS = 7 * 86400000
+let activeModel = ''
 /** صار true إذا الموديل ما قبل إيقاف التفكير، فبنرجع للوضع العادي لباقي الجلسة. */
 let noThink = false
+
+function readCachedModel(): string {
+  if (activeModel !== '') return activeModel
+  try {
+    const raw = localStorage.getItem(MODEL_CACHE_KEY)
+    if (!raw) return ''
+    const parsed = JSON.parse(raw) as { model?: string; ts?: number }
+    if (typeof parsed.model === 'string' && parsed.model !== '' && typeof parsed.ts === 'number' && Date.now() - parsed.ts < MODEL_TTL_MS) {
+      activeModel = parsed.model
+      return parsed.model
+    }
+  } catch {
+    // تخزين محجوب: منكمّل بالترتيب الافتراضي.
+  }
+  return ''
+}
+
+function rememberModel(model: string): void {
+  activeModel = model
+  try {
+    localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify({ model, ts: Date.now() }))
+  } catch {
+    // ما في شي نعمله.
+  }
+}
+
+function candidateModels(): string[] {
+  const cached = readCachedModel()
+  if (cached === '') return [...DEFAULT_MODELS]
+  return [cached, ...DEFAULT_MODELS.filter((m) => m !== cached)]
+}
 
 export interface LessonDraft {
   title: string
@@ -28,6 +67,7 @@ export interface LessonDraft {
   hints: string[]
   quiz: QuizItem[]
   spot?: Spot
+  exam: ExamItem[]
   videoQuery: string
 }
 
@@ -39,14 +79,14 @@ export interface PageResult {
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
 
-const NO_KEY = 'ما في مفتاح محفوظ. ولي الأمر بيحطه من قسم الأهل ← نظرة عامة.'
+const NO_KEY = 'ما في مفتاح محفوظ. ولي الأمر بيحطه من قسم الأهل ← النظام والنسخ.'
 const BAD_KEY = 'المفتاح ما انقبل. انسخه كامل من Google AI Studio واحفظه من قسم الأهل.'
 const RESTRICTED = 'المفتاح موجود بس مو مسموح له يستعمل Gemini API. جرّب مفتاح جديد من مشروع تاني.'
 const COUNTRY = 'النسخة المجانية من جيميني مو متاحة لبلد/مشروع هالمفتاح. جرّب مفتاح من مشروع جديد.'
 const NO_NET = 'ما في اتصال بالإنترنت. جرّب كمان شوي.'
 const TIMEOUT = 'تأخّرنا شوي بالتفكير. جرّب مرة تانية.'
 const BUSY = 'مشغولين شوي هلق. جرّب كمان مرة.'
-const NO_MODEL = 'موديلات جيميني المجانية تغيّرت وما لقينا موديل شغّال. نزّل آخر نسخة من التطبيق.'
+const NO_MODEL = 'ما لقينا موديل جيميني شغّال لهالمفتاح هلق. جرّب كمان شوي أو نزّل آخر نسخة من التطبيق.'
 const LOW_QUOTA = 'خلص عدد الطلبات المسموح اليوم. جرّب بكرا 🌙'
 const RATE_LIMIT = 'طلبات كتير بوقت قصير. استنّى دقيقة وجرّب.'
 
@@ -76,7 +116,8 @@ function persona(settings: Settings, memory: Memory): string {
 
 const LESSON_RULES =
   'لكل سؤال اختيار: حط بـ"errs" نوع الغلط بكلمتين أو تلاتة (مثلاً "خلط بين البسط والمقام") لكل خيار غلط، وفاضي للخيار الصح. ' +
-  'وإذا الدرس منو حل مسألة (رياضيات أو قواعد)، حط "spot": حل من ٣ لـ ٥ خطوات فيه خطوة وحدة فيها غلطة والطفل بيمسكها ("bad" هو رقم الخطوة الغلط من صفر). وإذا ما بيناسب الدرس خلّي "spot" بـ null.'
+  'وإذا الدرس منو حل مسألة (رياضيات أو قواعد)، حط "spot": حل من ٣ لـ ٥ خطوات فيه خطوة وحدة فيها غلطة والطفل بيمسكها ("bad" هو رقم الخطوة الغلط من صفر). وإذا ما بيناسب الدرس خلّي "spot" بـ null. ' +
+  'وكمان حط "exam": ٣ أسئلة فحص نهائي صعبة ومختلفة عن أسئلة التدريب quiz، بتفحص الفهم العميق والتطبيق والاستنتاج الحقيقي، ولكل سؤال ٤ خيارات متقاربة ومحيّرة، و"focus" جملة قصيرة بتوجّه الطالب أي فكرة بالشرح يراجع إذا غلط بدون ما تكشف الجواب الصح.'
 
 const DRAFT_SHAPE =
   '{"title":"عنوان قصير","subject":"رياضيات","summary":"جملة وحدة عن شو الدرس",' +
@@ -84,6 +125,7 @@ const DRAFT_SHAPE =
   '"hints":["تلميح 1","تلميح 2","تلميح 3"],' +
   '"quiz":[{"q":"سؤال بالخيارات","options":["خيار 1","خيار 2","خيار 3"],"answer":0,"why":"ليش هاد الجواب صح","errs":["","نوع الغلط لو اختار الخيار 2","نوع الغلط لو اختار الخيار 3"]}],' +
   '"spot":{"q":"حليت المسألة بس عملت غلطة! دلّني عليها","lines":["خطوة صح","خطوة صح","خطوة فيها غلطة"],"bad":2,"why":"وين الغلط وكيف بيتصلّح"},' +
+  '"exam":[{"q":"سؤال فحص تطبيقي صعب","options":["خيار 1","خيار 2","خيار 3","خيار 4"],"answer":0,"focus":"راجع فكرة الفرق بين ... بالشرح"}],' +
   '"videoQuery":"عبارة بحث قصيرة ليوتيوب"}'
 
 interface ApiFailure {
@@ -133,6 +175,7 @@ async function postGenerate(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 60000)
   try {
+    bumpUsage('ai')
     const res = await fetch(`${API_ROOT}/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -156,24 +199,24 @@ async function postGenerate(
 }
 
 async function callJson(apiKey: string, parts: unknown[], temperature: number): Promise<Result<Record<string, unknown>>> {
-  bumpUsage()
   const key = apiKey.trim()
   if (key === '') return { ok: false, error: NO_KEY }
 
+  const models = candidateModels()
   let last: ApiFailure | null = null
-  for (let attempt = 0; attempt < MODELS.length; attempt += 1) {
-    const idx = (modelIdx + attempt) % MODELS.length
-    const sent = await postGenerate(key, MODELS[idx], parts, temperature, !noThink)
+  for (let idx = 0; idx < models.length; idx += 1) {
+    const model = models[idx]
+    const sent = await postGenerate(key, model, parts, temperature, !noThink)
     if (!sent.ok) return { ok: false, error: sent.error }
     if (sent.res.ok) {
-      modelIdx = idx
+      rememberModel(model)
       return parseJson(sent.res)
     }
     const f = await failure(sent.res)
     last = f
     if (f.status === 400 && !noThink && /think|budget/i.test(f.message)) {
       noThink = true
-      attempt -= 1
+      idx -= 1
       continue
     }
     // موديل مسكّر، تحت ضغط، أو خلصت حصته؟ جرّب اللي بعده — كل موديل إله حصة مستقلة.
@@ -182,6 +225,22 @@ async function callJson(apiKey: string, parts: unknown[], temperature: number): 
     return { ok: false, error: explain(f) }
   }
   return { ok: false, error: last ? explain(last) : NO_MODEL }
+}
+
+export function cleanJsonObject(text: string): Record<string, unknown> | null {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim()
+  // ساعات الموديل بيحط جملة قبل الـJSON أو بعدها، أو بيلفّه بكود بلوك بالنص — فمنقتطع الأقواس.
+  let parsed = asObject(cleaned)
+  if (!parsed) {
+    const start = cleaned.indexOf('{')
+    const end = cleaned.lastIndexOf('}')
+    if (start !== -1 && end > start) parsed = asObject(cleaned.slice(start, end + 1))
+  }
+  return parsed
 }
 
 async function parseJson(res: Response): Promise<Result<Record<string, unknown>>> {
@@ -195,18 +254,7 @@ async function parseJson(res: Response): Promise<Result<Record<string, unknown>>
   const text = answer.trim() !== '' ? answer : all.map((p) => p.text ?? '').join('')
   if (text.trim() === '') return { ok: false, error: 'ما فهمنا الرد. جرّب مرة تانية.' }
 
-  const cleaned = text
-    .trim()
-    .replace(/^```(?:json)?/i, '')
-    .replace(/```$/, '')
-    .trim()
-  // ساعات الموديل بيحط جملة قبل الـJSON أو بعدها، أو بيلفّه بكود بلوك بالنص — فمنقتطع الأقواس.
-  let parsed = asObject(cleaned)
-  if (!parsed) {
-    const start = cleaned.indexOf('{')
-    const end = cleaned.lastIndexOf('}')
-    if (start !== -1 && end > start) parsed = asObject(cleaned.slice(start, end + 1))
-  }
+  const parsed = cleanJsonObject(text)
   if (!parsed) return { ok: false, error: 'ما فهمنا الرد. جرّب صيغة أوضح.' }
   return { ok: true, data: parsed }
 }
@@ -244,19 +292,19 @@ export async function checkKey(apiKey: string): Promise<Result<string>> {
       .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
       .map((m) => (m.name ?? '').replace(/^models\//, '')),
   )
-  const model = MODELS.find((m) => usable.has(m)) ?? [...usable][0] ?? ''
+  const preferred = candidateModels()
+  const model = preferred.find((m) => usable.has(m)) ?? [...usable][0] ?? ''
   if (model === '') {
-    return { ok: false, error: 'المفتاح مقبول بس ما في موديل مجاني متاح لحسابك. جرّب مفتاح جديد من AI Studio.' }
+    return { ok: false, error: 'المفتاح مقبول بس ما في موديل توليد متاح لهالمشروع. جرّب مفتاح جديد من Google AI Studio.' }
   }
 
-  const candidates = MODELS.filter((m) => usable.has(m))
+  const candidates = preferred.filter((m) => usable.has(m))
   let lastError = ''
   for (const candidate of candidates.length > 0 ? candidates : [model]) {
     const test = await postGenerate(key, candidate, [{ text: 'رجّع {"ok":true} وبس.' }], 0)
     if (!test.ok) return { ok: false, error: test.error }
     if (test.res.ok) {
-      const at = MODELS.indexOf(candidate)
-      if (at >= 0) modelIdx = at
+      rememberModel(candidate)
       return { ok: true, data: candidate }
     }
     const f = await failure(test.res)
@@ -305,6 +353,27 @@ function toSpot(value: unknown): Spot | undefined {
   return { q: str(raw.q, 'حليت المسألة بس عملت غلطة! دلّني عليها:'), lines, bad, why: str(raw.why, 'شوف الخطوة اللي علّمنا عليها وجرّب تصلّحها.') }
 }
 
+function toExam(value: unknown, fallbackFocus = 'راجع خطوات الشرح منيح.'): ExamItem[] {
+  if (!Array.isArray(value)) return []
+  const out: ExamItem[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const q = str(item.q)
+    const options = strList(item.options, 4)
+    if (q === '' || options.length < 3) continue
+    const rawAnswer = typeof item.answer === 'number' ? item.answer : Number(item.answer)
+    const answer = Number.isFinite(rawAnswer) ? Math.min(options.length - 1, Math.max(0, Math.floor(rawAnswer))) : 0
+    out.push({ q, options, answer, focus: str(item.focus, fallbackFocus) })
+    if (out.length === 4) break
+  }
+  return out
+}
+
+export function parseLessonDraft(value: unknown, fallbackTitle: string, fallbackSubject: string): LessonDraft | null {
+  return toDraft(value, fallbackTitle, fallbackSubject)
+}
+
 function toDraft(value: unknown, fallbackTitle: string, fallbackSubject: string): LessonDraft | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
@@ -320,8 +389,32 @@ function toDraft(value: unknown, fallbackTitle: string, fallbackSubject: string)
     hints: strList(raw.hints, 5),
     quiz: toQuiz(raw.quiz),
     spot: toSpot(raw.spot),
+    exam: toExam(raw.exam, `راجع خطوات شرح «${title}».`),
     videoQuery: str(raw.videoQuery, `${subject} ${title}`),
   }
+}
+
+/** توليد أسئلة امتحان صعبة لدروس محفوظة مسبقاً ما كان فيها exam. */
+export async function generateLessonExam(input: {
+  apiKey: string
+  settings: Settings
+  memory: Memory
+  lesson: Pick<Lesson, 'title' | 'subject' | 'summary' | 'steps'>
+}): Promise<Result<ExamItem[]>> {
+  const { apiKey, settings, memory, lesson } = input
+  const facts = [lesson.summary, ...lesson.steps].filter((x) => x !== '').join(' | ')
+  const prompt = [
+    persona(settings, memory),
+    `اكتب ٣ أسئلة امتحان نهائي صعبة (اختيار من ٤ خيارات متقاربة) لدرس "${lesson.title}" (${lesson.subject}).`,
+    `محتوى الدرس: ${facts}`,
+    'الأسئلة لازم تفحص الفهم العميق والتطبيق والاستنتاج، مو حفظ كلام وبس. ولكل سؤال حط "focus" جملة توجيهية بتدل الطالب أي فكرة يراجع بالشرح لو غلط بدون كشف الجواب.',
+    'رجّع JSON فقط: {"exam":[{"q":"...","options":["...","...","...","..."],"answer":0,"focus":"..."}]}',
+  ].join('\n')
+  const res = await callJson(apiKey, [{ text: prompt }], 0.45)
+  if (!res.ok) return res
+  const exam = toExam(res.data.exam, `راجع خطوات شرح «${lesson.title}».`)
+  if (exam.length < 2) return { ok: false, error: 'ما قدرنا نولّد الامتحان هلق.' }
+  return { ok: true, data: exam }
 }
 
 /** سؤال حر من شريط البحث: شرح + تلميحات + أسئلة خيارات. */
@@ -353,30 +446,39 @@ export async function askMila(input: {
   return { ok: true, data: draft }
 }
 
+function dataUrlPart(dataUrl: string): { inlineData: { mimeType: string; data: string } } {
+  const comma = dataUrl.indexOf(',')
+  const header = comma === -1 ? '' : dataUrl.slice(0, comma)
+  const base64 = comma === -1 ? dataUrl : dataUrl.slice(comma + 1)
+  const mime = /data:([^;]+)/.exec(header)?.[1] ?? 'image/jpeg'
+  return { inlineData: { mimeType: mime, data: base64 } }
+}
+
 /**
- * صفحة مصوّرة (كتاب، دفتر، سبورة): جيميني بيقرا كل شي فيها،
- * بيرتّب الدروس الموجودة، وكل درس بيصير بطاقة محفوظة على الجهاز مع الصورة.
+ * صفحة مصوّرة أو أكتر (كتاب، دفتر، سبورة): جيميني بيقرا كل شي فيها،
+ * بيرتّب الدروس الموجودة، وكل درس بيصير بطاقة محفوظة على الجهاز مع الصور.
  */
 export async function analyzePage(input: {
   apiKey: string
   settings: Settings
   memory: Memory
-  imageDataUrl: string
+  imageDataUrl?: string
+  images?: string[]
   bookTitle?: string
 }): Promise<Result<PageResult>> {
-  const { apiKey, settings, memory, imageDataUrl, bookTitle } = input
-  const comma = imageDataUrl.indexOf(',')
-  const header = comma === -1 ? '' : imageDataUrl.slice(0, comma)
-  const base64 = comma === -1 ? imageDataUrl : imageDataUrl.slice(comma + 1)
-  const mime = /data:([^;]+)/.exec(header)?.[1] ?? 'image/jpeg'
+  const { apiKey, settings, memory, imageDataUrl, images, bookTitle } = input
+  const list = (images && images.length > 0 ? images : imageDataUrl ? [imageDataUrl] : []).slice(0, 3)
+  if (list.length === 0) return { ok: false, error: 'صوّر صفحة وحدة على الأقل.' }
 
   const prompt = [
     persona(settings, memory),
-    'الصورة ممكن تكون صفحة كتاب، أو صفحة دفتر بخط اليد، أو صورة سبورة.',
-    'اقرا كل شي بالصورة بتركيز: العنوان، النص، الأرقام، التمارين، والملاحظات المكتوبة.',
-    'رتّب اللي بالصورة لدروس: إذا الصفحة فيها درس واحد رجّع درس واحد، وإذا فيها أكتر رجّع كل الدروس (٣ كحد أقصى).',
+    list.length > 1
+      ? `معك ${list.length} صور لصفحات متتالية من نفس الدرس (كتاب أو دفتر أو سبورة). اربطهم سوا بدرس واحد متكامل أو دروس مرتّبة.`
+      : 'الصورة ممكن تكون صفحة كتاب، أو صفحة دفتر بخط اليد، أو صورة سبورة.',
+    'اقرا كل شي بالصور بتركيز: العنوان، النص، الأرقام، التمارين، والملاحظات المكتوبة.',
+    'رتّب اللي بالصور لدروس: إذا الصفحات لدرس واحد رجّع درس واحد، وإذا فيها أكتر رجّع كل الدروس (٣ كحد أقصى).',
     'كل درس: عنوان قصير، ملخص بجملة، شرح بخطوات (٢ إلى ٥)، تلميحات (٢ إلى ٣)، و٢ إلى ٣ أسئلة خيارات (٣ خيارات) مع الجواب الصح والسبب.',
-    'إذا الصورة مو واضحة أو ما فيها درس، رجّع "lessons": [] و"note" بجملة بسيطة للطفل.',
+    'إذا الصور مو واضحة أو ما فيها درس، رجّع "lessons": [] و"note" بجملة بسيطة للطفل.',
     LESSON_RULES,
     bookTitle ? `هاي الصفحة من كتاب اسمه: "${bookTitle}".` : '',
     'رجّع JSON فقط بهالشكل:',
@@ -385,7 +487,7 @@ export async function analyzePage(input: {
     .filter((line) => line !== '')
     .join('\n')
 
-  const res = await callJson(apiKey, [{ text: prompt }, { inlineData: { mimeType: mime, data: base64 } }], 0.4)
+  const res = await callJson(apiKey, [{ text: prompt }, ...list.map(dataUrlPart)], 0.4)
   if (!res.ok) return res
 
   const rawLessons = Array.isArray(res.data.lessons) ? res.data.lessons : []

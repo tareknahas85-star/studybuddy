@@ -7,6 +7,7 @@ import { ACCS, ACC_ICON, BOOK_COLORS, COMP_COST, SKINS, isUnlocked } from '../li
 import type { SkinId } from '../lib/rewards.ts'
 import type { Book, Homework, Memory, Progress, Student } from '../lib/store.ts'
 import { CompCard } from './forms.tsx'
+import Shot from './Shot.tsx'
 import { AR, Companion, Icon, Sheet, Sticker } from './ui.tsx'
 
 /** زيّن رفيقك: الرفيق، الثيم، والإكسسوارات. التغيير بيبين فوراً ورا الشاشة. */
@@ -241,10 +242,10 @@ export function HomeworkSheet({
       <h2 className="display">واجب من الأهل</h2>
       {items.map((h) => (
         <div className="stack" key={h.id}>
-          {h.photo !== '' && (
+          {(h.photoId || h.photo !== '') && (
             <div className="taped-photo" style={{ alignSelf: 'center' }}>
               <div className="tape" style={{ top: -10, left: '30%', transform: 'rotate(-4deg)' }} />
-              <img src={h.photo} alt="صفحة الواجب" />
+              {h.photoId ? <Shot id={h.photoId} alt="صفحة الواجب" /> : <img src={h.photo} alt="صفحة الواجب" />}
             </div>
           )}
           <div className="say-row">

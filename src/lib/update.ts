@@ -9,7 +9,7 @@ import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 
 const KEY = 'sb.update.v1'
-const EVERY_MS = 12 * 3600 * 1000
+const EVERY_MS = 5 * 60 * 1000
 
 export interface UpdateInfo {
   version: string
@@ -85,16 +85,20 @@ export function pickRelease(list: Rel[]): Rel | null {
   return best
 }
 
-/** إذا في نسخة أحدث وما انأجّلت: بترجّع معلوماتها. بيسأل GitHub مرة كل ١٢ ساعة، أو دايماً مع force. */
+/** إذا في نسخة أحدث وما انأجّلت: بترجّع معلوماتها. بيسأل GitHub كل ٥ دقايق، أو دايماً فوراً مع force. */
 export async function checkUpdate(force = false): Promise<{ ok: true; info: UpdateInfo | null } | { ok: false; error: string }> {
   const st = load()
   const fresh = Date.now() - st.checkedAt < EVERY_MS
   if (!force && fresh) return { ok: true, info: visible(st) }
   try {
     const ctl = new AbortController()
-    const timer = window.setTimeout(() => ctl.abort(), 9000)
-    const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=12`, { headers: { Accept: 'application/vnd.github+json' }, signal: ctl.signal })
-    window.clearTimeout(timer)
+    const timer = setTimeout(() => ctl.abort(), 9000)
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=12`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: ctl.signal,
+    })
+    clearTimeout(timer)
     if (!res.ok) throw new Error(`http-${res.status}`)
     const all = (await res.json()) as unknown
     const j: Rel = pickRelease(Array.isArray(all) ? (all as Rel[]) : []) ?? {}
@@ -125,9 +129,12 @@ export function updateLater(version: string): void {
 
 /** بيفتح تنزيل الـAPK بالمتصفح الخارجي للتلفون (داخل التطبيق ما بينفتح تنزيل). أندرويد بيحمّل وبيعرض شاشة التثبيت. */
 export function openUpdate(info: UpdateInfo): void {
+  const target = info.apk || info.page
   if (Capacitor.isNativePlatform()) {
-    void Browser.open({ url: info.apk })
+    void Browser.open({ url: target }).catch(() => {
+      window.open(target, '_blank', 'noopener')
+    })
     return
   }
-  window.open(info.apk, '_blank', 'noopener')
+  window.open(target, '_blank', 'noopener')
 }
