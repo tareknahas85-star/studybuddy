@@ -1,14 +1,14 @@
 {
   "name": "studybuddy",
   "private": true,
-  "version": "54.5.0",
+  "version": "55.3.0",
   "type": "module",
   "description": "StudyBuddy — رفيق دراسة عربي للأطفال: دفتر، تعلّم سقراطي، وقراءة صور الصفحات.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/store.test.ts",
+    "test": "node --experimental-strip-types --test tests/store.test.ts tests/engine.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

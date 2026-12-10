@@ -32,6 +32,8 @@ jobs:
     name: APK (Android)
     runs-on: ubuntu-latest
     needs: web
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,6 +48,22 @@ jobs:
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
       - run: npm ci
+      - name: تحديد رقم النسخة الفعلي
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE=$(node -p "require('./package.json').version")
+          IFS='.' read -r MAJ MIN PAT <<< "$BASE"
+          TAGS=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --jq '.[].tag_name' 2>/dev/null || true)
+          CAND="$MAJ.$MIN.$PAT"
+          while printf '%s\n' "$TAGS" | grep -qx "v$CAND"; do
+            PAT=$((PAT + 1))
+            CAND="$MAJ.$MIN.$PAT"
+          done
+          echo "APP_VERSION_OVERRIDE=$CAND" >> "$GITHUB_ENV"
+          echo "version=$CAND" >> "$GITHUB_OUTPUT"
+          echo "Effective version: $CAND"
       - run: npm run build
       - run: npx cap sync android
       - name: فحص مفتاح التوقيع
@@ -115,16 +133,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
+          VERSION="${{ needs.apk.outputs.version }}"
+          VERSION=${VERSION:-$(node -p "require('./package.json').version")}
           TAG="v$VERSION"
           FILE="studybuddy-$TAG.apk"
           mv studybuddy.apk "$FILE"
           NOTES="docs/release-notes/$TAG.md"
+          MSG=$(git log -1 --pretty=%s)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$FILE" --clobber
           elif [ -f "$NOTES" ]; then
             gh release create "$TAG" "$FILE" --title "StudyBuddy $TAG" --target "$GITHUB_SHA" --notes-file "$NOTES"
           else
             gh release create "$TAG" "$FILE" --title "StudyBuddy $TAG" --target "$GITHUB_SHA" \
-              --notes "نسخة جديدة من StudyBuddy. حمّل ملف APK من تحت وثبّتو على الموبايل. التحديث بيتثبّت فوق النسخة الحالية وبياناتك بتضل."
+              --notes "تحديث جديد ($TAG): $MSG. حمّل ملف الـ APK من تحت وثبّتو فوق النسخة الموجودة — بيانات الطلاب بتضل محفوظة."
           fi

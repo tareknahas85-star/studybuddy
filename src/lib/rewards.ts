@@ -202,6 +202,7 @@ export const MISSIONS: Mission[] = [
   { id: 'review', n: 'حافظ الذاكرة', unit: 'سؤال انحفظ', stages: [{ target: 3, reward: 'acc:hat' }, { target: 10, reward: 'skin:snow' }, { target: 25, reward: 'comp:bunny' }] },
   { id: 'teach', n: 'معلّم صغير', unit: 'شرح ناجح', stages: [{ target: 3, reward: 'acc:scarf' }, { target: 10, reward: 'comp:fanous' }, { target: 25, reward: 'skin:space' }] },
   { id: 'reader', n: 'قارئ شاطر', unit: 'قراءة ناجحة', stages: [{ target: 3, reward: 'comp:robo' }, { target: 10, reward: 'skin:desert' }, { target: 25, reward: 'comp:owl' }] },
+  { id: 'flash', n: 'بطل البرق', unit: 'جولة برق ناجحة', stages: [{ target: 3, reward: 'comp:turtle' }, { target: 10, reward: 'skin:sweets' }] },
 ]
 
 export function metricValue(id: string, p: Progress): number {

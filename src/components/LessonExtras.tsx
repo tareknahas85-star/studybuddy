@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { askBook, podcastScript } from '../lib/ai.ts'
 import type { BookAnswer, PodcastLine } from '../lib/ai.ts'
 import { COMPS } from '../lib/companions.ts'
+import { rankBookPages } from '../lib/search.ts'
 import type { Memory, Student } from '../lib/store.ts'
 import { naturalReady, primeVoice, speakNatural, stopNatural } from '../lib/tts.ts'
 import { Companion, Icon, Sheet } from './ui.tsx'
@@ -153,12 +154,16 @@ export function AskBookSheet({
     setBusy(true)
     setErr('')
     setRes(null)
+    const ranked = rankBookPages(text, pages, 12).map((pg) => ({
+      title: pg.title,
+      facts: pg.facts.slice(0, 600),
+    }))
     const r = await askBook({
       apiKey,
       settings: { grade: student.grade, comp: student.comp, name: student.name },
       memory,
       question: text,
-      pages: pages.slice(0, 12).map((p) => ({ title: p.title, facts: p.facts.slice(0, 500) })),
+      pages: ranked,
     })
     setBusy(false)
     if (r.ok) setRes(r.data)

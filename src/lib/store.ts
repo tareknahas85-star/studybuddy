@@ -28,6 +28,8 @@ export interface Student {
   canEdit: boolean
   /** أقصى عدد دروس بنجوم باليوم. */
   starCap: number
+  /** السماح بزر البحث عن فيديو بيوتيوب جوّا الدروس (الأهل بيفعّلوه). */
+  allowYoutube?: boolean
 }
 
 export interface ParentData {
@@ -80,6 +82,15 @@ export interface QuizItem {
   errs?: string[]
 }
 
+/** سؤال فحص الإتقان النهائي: ٤ خيارات صعبة بلا تلميحات، لازم ينجح فيه ١٠٠٪ قبل الجائزة. */
+export interface ExamItem {
+  q: string
+  options: string[]
+  answer: number
+  /** ملاحظة توجيهية قصيرة بتدل الطالب شو يراجع بالشرح إذا غلط، بدون كشف الجواب! */
+  focus: string
+}
+
 /** "مين الغلطان؟": الرفيق بيحل بخطوات وفي خطوة غلط، والطالب بيمسكها. */
 export interface Spot {
   q: string
@@ -108,9 +119,15 @@ export interface Lesson {
   hints: string[]
   quiz: QuizItem[]
   spot?: Spot
+  /** امتحان الفهم النهائي الصعب (١٠٠٪ مطلوب قبل الجائزة). */
+  exam?: ExamItem[]
+  /** عدد محاولات الامتحان. */
+  examAttempts?: number
   videoQuery: string
   /** معرّف الصورة بـIndexedDB — فاضي إذا الدرس من سؤال مكتوب. */
   imageId: string
+  /** قائمة صور الصفحات بـIndexedDB (لحد ٣ صفحات لدرس واحد). */
+  imageIds?: string[]
   createdAt: number
   done: boolean
   right: number
@@ -149,8 +166,10 @@ export interface Memory {
 export interface Homework {
   id: string
   msg: string
-  /** صورة مضغوطة (data URL) أو فاضي. */
+  /** صورة مضغوطة (data URL) للنسخ القديمة أو فاضي. */
   photo: string
+  /** معرّف صورة الواجب بـIndexedDB. */
+  photoId?: string
   ts: number
   done: boolean
 }
@@ -231,11 +250,18 @@ function readList<T>(key: string): T[] {
   }
 }
 
+let storageWarn = false
+export const hasStorageWarning = (): boolean => storageWarn
+export const clearStorageWarning = (): void => {
+  storageWarn = false
+}
+
 function write(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value))
   } catch {
-    // التخزين ممتلئ أو محجوب: التطبيق بيكمل بالذاكرة بس.
+    // التخزين ممتلئ أو محجوب: منعلّم تحذير للأهل ومنكمّل بالذاكرة.
+    storageWarn = true
   }
 }
 
@@ -296,6 +322,7 @@ export const loadStudents = (): Student[] => {
     goal: typeof s.goal === 'number' ? s.goal : 3,
     canEdit: s.canEdit === true,
     starCap: typeof s.starCap === 'number' ? s.starCap : 3,
+    allowYoutube: s.allowYoutube === true,
     voice: s.voice || COMPS[s.comp ?? 'buddy'].voice,
   }))
 }
@@ -609,8 +636,25 @@ export function weekLessons(p: Progress): number {
 }
 export const starLessonsToday = (p: Progress): number => p.starDays[todayKey()] ?? 0
 
+/** كل معرّفات صور الدرس (صفحة أو أكتر) بدون تكرار. */
+export function lessonImages(l: Pick<Lesson, 'imageId' | 'imageIds'>): string[] {
+  const list = Array.isArray(l.imageIds) && l.imageIds.length > 0 ? l.imageIds : l.imageId !== '' ? [l.imageId] : []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const id of list) {
+    if (typeof id === 'string' && id !== '' && !seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  return out
+}
+
 /** مفتاح الدرس للنجوم: الصفحة المصوّرة نفسها بتاخد نجوم مرة وحدة بس. */
-export const lessonStarKey = (l: Lesson): string => (l.imageId !== '' ? `img:${l.imageId}` : `lesson:${l.id}`)
+export const lessonStarKey = (l: Lesson): string => {
+  const first = lessonImages(l)[0]
+  return first ? `img:${first}` : `lesson:${l.id}`
+}
 
 export function addCount(p: Progress, key: string, n = 1): Progress {
   return { ...p, counts: { ...p.counts, [key]: (p.counts[key] ?? 0) + n } }

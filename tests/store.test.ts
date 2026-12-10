@@ -130,3 +130,53 @@ test('ملخص اليوم: بيعدّ دروس اليوم بس', () => {
   assert.equal(t.teach, 1)
   assert.equal(t.read, 1)
 })
+
+test('صور الدرس المتعددة ومفتاح النجوم', () => {
+  const multi = { id: 'L9', imageId: 'imgA', imageIds: ['imgA', 'imgB', 'imgA'] }
+  assert.deepEqual(store.lessonImages(multi), ['imgA', 'imgB'])
+  assert.equal(store.lessonStarKey(multi as Parameters<typeof store.lessonStarKey>[0]), 'img:imgA')
+})
+
+test('زر لاحقاً بالتحديثات بينحفظ مع الفحص التلقائي وبيتصفّر بالفحص اليدوي مع منع الكاش', async () => {
+  fake.clear()
+  const origFetch = globalThis.fetch
+  let current = [
+    {
+      tag_name: 'v99.0.0',
+      body: 'تحديث',
+      html_url: 'https://example.com/r',
+      assets: [{ name: 'studybuddy-v99.0.0.apk', browser_download_url: 'https://example.com/app.apk' }],
+    },
+  ]
+  const caches: Array<RequestCache | undefined> = []
+  globalThis.fetch = (async (_url, init) => {
+    caches.push(init?.cache)
+    return new Response(JSON.stringify(current), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+  try {
+    const first = await update.checkUpdate(false)
+    assert.ok(first.ok && first.info?.version === '99.0.0')
+    assert.equal(caches[0], 'no-store')
+    update.updateLater('99.0.0')
+    const snoozed = await update.checkUpdate(false)
+    assert.ok(snoozed.ok && snoozed.info === null, 'لاحقاً بتخبّي البانر بالفحص التلقائي')
+    const forced = await update.checkUpdate(true)
+    assert.ok(forced.ok && forced.info?.version === '99.0.0', 'الفحص اليدوي بيرجّع البانر')
+    assert.equal(caches[1], 'no-store')
+
+    // لو تأجّلت 99.0.0 بعدين نزلت 99.1.0 لازم تطلع فوراً لأنها أحدث من النسخة المؤجّلة
+    update.updateLater('99.0.0')
+    current = [
+      {
+        tag_name: 'v99.1.0',
+        body: 'إضافة جديدة',
+        html_url: 'https://example.com/r2',
+        assets: [{ name: 'studybuddy-v99.1.0.apk', browser_download_url: 'https://example.com/app2.apk' }],
+      },
+    ]
+    const newerAfterLater = await update.checkUpdate(true)
+    assert.ok(newerAfterLater.ok && newerAfterLater.info?.version === '99.1.0')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})

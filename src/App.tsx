@@ -8,16 +8,19 @@ import { applyNotify, loadNotify } from './lib/notify.ts'
 import type { NotifyPrefs } from './lib/notify.ts'
 import { SUBJECT_COLOR, claimMissions, itemName, nextAchievement, nextSticker } from './lib/rewards.ts'
 import { checkAnswer, checkPin, hasPin, migrateLegacyPin, setPin } from './lib/security.ts'
+import { createStarterBundle, hasStarterBook } from './lib/starter.ts'
 import {
   DEFAULT_MEMORY,
   DEFAULT_PROGRESS,
+  addCount,
   addReview,
   addSeconds,
   bumpSignal,
-  addCount,
   completeLesson,
   dueItems,
   gradeReview,
+  lessonImages,
+  lessonStarKey,
   loadBooks,
   loadDevice,
   loadHomework,
@@ -25,7 +28,6 @@ import {
   loadMemory,
   loadParent,
   loadProgress,
-  lessonStarKey,
   loadStudents,
   markStarLesson,
   recordAnswer,
@@ -44,10 +46,10 @@ import {
   todayKey,
   todaySummary,
   uid,
-  weekStarLessons,
   weekStartKey,
+  weekStarLessons,
 } from './lib/store.ts'
-import type { Book, Device, Homework, Lesson, Memory, ParentData, Progress, ReviewSeed, SignalKind, Student } from './lib/store.ts'
+import type { Book, Device, ExamItem, Homework, Lesson, Memory, ParentData, Progress, ReviewSeed, SignalKind, Student } from './lib/store.ts'
 
 import { applyBackup, exportStudent, parseBackup } from './lib/backup.ts'
 import { checkUpdate, updateLater } from './lib/update.ts'
@@ -55,7 +57,10 @@ import type { UpdateInfo } from './lib/update.ts'
 import type { ParsedBackup } from './lib/backup.ts'
 import Album from './components/Album.tsx'
 import BookView from './components/BookView.tsx'
+import CompanionCare from './components/CompanionCare.tsx'
 import Desk from './components/Desk.tsx'
+import type { DeskTab } from './components/Desk.tsx'
+import FlashDuel from './components/FlashDuel.tsx'
 import { BookForm, StudentForm } from './components/forms.tsx'
 import Game from './components/Game.tsx'
 import LessonPlayer from './components/LessonPlayer.tsx'
@@ -80,6 +85,7 @@ type View =
   | { k: 'lesson'; id: string; from: string }
   | { k: 'album' }
   | { k: 'game' }
+  | { k: 'flash' }
   | { k: 'review' }
   | { k: 'teach' }
   | { k: 'read' }
@@ -89,6 +95,7 @@ type View =
 
 type SheetKind =
   | { k: 'custom' }
+  | { k: 'care' }
   | { k: 'ask' }
   | { k: 'addbook' }
   | { k: 'addstudent' }
@@ -127,7 +134,7 @@ function initialView(): View {
   return list.some((s) => s.id === d.active) ? { k: 'desk' } : { k: 'who' }
 }
 
-function newLesson(draft: LessonDraft, bookId: string, imageId: string): Lesson {
+function newLesson(draft: LessonDraft, bookId: string, imageIds: string[]): Lesson {
   return {
     id: uid(),
     bookId,
@@ -138,8 +145,10 @@ function newLesson(draft: LessonDraft, bookId: string, imageId: string): Lesson 
     hints: draft.hints,
     quiz: draft.quiz,
     spot: draft.spot,
+    exam: draft.exam.length > 0 ? draft.exam : undefined,
     videoQuery: draft.videoQuery,
-    imageId,
+    imageId: imageIds[0] ?? '',
+    imageIds: imageIds.length > 0 ? imageIds : undefined,
     createdAt: Date.now(),
     done: false,
     right: 0,
@@ -162,8 +171,13 @@ function applyBookOp(d: Data, op: BookOp): Data {
   }
   if (op.type === 'archiveBook') return { ...d, books: d.books.map((b) => (b.id === op.bookId ? { ...b, archived: op.archived } : b)) }
   const rest = d.lessons.filter((l) => l.bookId !== op.bookId)
+  const keptImgs = new Set(rest.flatMap((x) => lessonImages(x)))
   for (const l of d.lessons) {
-    if (l.bookId === op.bookId && l.imageId !== '' && !rest.some((x) => x.imageId === l.imageId)) void removeImage(l.imageId)
+    if (l.bookId === op.bookId) {
+      for (const imgId of lessonImages(l)) {
+        if (!keptImgs.has(imgId)) void removeImage(imgId)
+      }
+    }
   }
   return { ...d, books: d.books.filter((b) => b.id !== op.bookId), lessons: rest }
 }
@@ -183,6 +197,7 @@ export default function App() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [importPlan, setImportPlan] = useState<{ b: ParsedBackup; exists: boolean } | null>(null)
   const [pkid, setPkid] = useState('')
+  const [deskTab, setDeskTab] = useState<DeskTab>('desk')
   const [notify, setNotify] = useState<NotifyPrefs>(loadNotify)
 
   const active = device.active
@@ -224,11 +239,19 @@ export default function App() {
     void migrateLegacyPin().then(() => setParent(loadParent()))
   }, [])
 
-  // فحص تحديث جديد عند فتح التطبيق (مرة كل ١٢ ساعة): بيطلع بانر عند الطالب وعند الأهل.
+  // فحص تحديث جديد عند فتح التطبيق وعند الرجوع إلو من الخلفية (كل ٥ دقايق، مع احترام زر "لاحقاً").
   useEffect(() => {
-    void checkUpdate(true).then((r) => {
-      if (r.ok) setUpdate(r.info)
-    })
+    const run = () => {
+      void checkUpdate(false).then((r) => {
+        if (r.ok) setUpdate(r.info)
+      })
+    }
+    run()
+    const onVis = () => {
+      if (document.visibilityState === 'visible') run()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
   }, [])
 
   // مهمّة وصل لها الطالب: بتنفتح الجايزة وبينعلن.
@@ -290,8 +313,23 @@ export default function App() {
     saveDevice(next)
     setData(loadAll(id))
     setSession(0)
+    setDeskTab('desk')
     setSheet(null)
     setView({ k: 'desk' })
+  }
+
+  const seedStarterFor = (id: string) => {
+    const bundle = createStarterBundle()
+    if (id === active) {
+      setData((d) =>
+        hasStarterBook(d.books) ? d : { ...d, books: [bundle.book, ...d.books], lessons: [...bundle.lessons, ...d.lessons] },
+      )
+      return
+    }
+    const books = loadBooks(id)
+    if (hasStarterBook(books)) return
+    saveBooks(id, [bundle.book, ...books])
+    saveLessons(id, [...bundle.lessons, ...loadLessons(id)])
   }
 
   const enterParent = () => {
@@ -339,7 +377,10 @@ export default function App() {
     )
   }
 
-  const finishLesson = (lessonId: string, right: number, total: number, secs: number): FinishInfo => {
+  const finishLesson = (lessonId: string, right: number, total: number, secs: number, examPassed: boolean): FinishInfo => {
+    if (!examPassed) {
+      return { sticker: null, stars: 0, tired: false, fresh: false, noStars: 'الجايزة والنجوم بتنفتح بس لما تنجح بالامتحان النهائي ١٠٠٪!' }
+    }
     const lesson = data.lessons.find((l) => l.id === lessonId)
     if (!lesson || lesson.done) return { sticker: null, stars: 0, tired: false, fresh: false }
     const key = lessonStarKey(lesson)
@@ -350,7 +391,7 @@ export default function App() {
     else if (data.progress.starKeys.includes(key)) noStars = 'هالصفحة أخدت نجوم قبل، فما بتنحسب مرتين.'
     else if (cap > 0 && starLessonsToday(data.progress) >= cap) noStars = 'وصلت للحد اليومي للنجوم. بكرا في نجوم جداد.'
     const earn = noStars === ''
-    const stars = earn ? (total > 0 && right === total ? 2 : 1) : 0
+    const stars = earn ? 2 : 0
     const sticker = earn ? nextSticker(data.progress.stickers) : null
     const updated: Lesson = { ...lesson, done: true, right, total, doneAt: Date.now() }
     let progress = completeLesson(data.progress, stars, sticker)
@@ -389,7 +430,12 @@ export default function App() {
     setData((d) => {
       const target = d.lessons.find((l) => l.id === id)
       const rest = d.lessons.filter((l) => l.id !== id)
-      if (target && target.imageId !== '' && !rest.some((l) => l.imageId === target.imageId)) void removeImage(target.imageId)
+      if (target) {
+        const kept = new Set(rest.flatMap((x) => lessonImages(x)))
+        for (const imgId of lessonImages(target)) {
+          if (!kept.has(imgId)) void removeImage(imgId)
+        }
+      }
       return { ...d, lessons: rest }
     })
   }
@@ -413,7 +459,7 @@ export default function App() {
     if (pinFlow) return setPinFlow(null)
     if (sheet) return setSheet(null)
     if (view.k === 'lesson') return setView(view.from === 'desk' ? { k: 'desk' } : { k: 'book', id: view.from })
-    if (['book', 'album', 'game', 'review', 'teach', 'read', 'missions'].includes(view.k)) return setView({ k: 'desk' })
+    if (['book', 'album', 'game', 'flash', 'review', 'teach', 'read', 'missions'].includes(view.k)) return setView({ k: 'desk' })
     if (view.k === 'parent') return setView(device.mode === 'parent' ? { k: 'locked' } : student ? { k: 'desk' } : { k: 'who' })
     if (view.k === 'desk') return setView({ k: 'who' })
     void CapApp.exitApp()
@@ -442,11 +488,15 @@ export default function App() {
       setView({ k: 'parent' })
       return
     }
+    const bundle = createStarterBundle()
+    saveBooks(first.id, [bundle.book])
+    saveLessons(first.id, bundle.lessons)
     setStudents((prev) => [...prev, first])
     const next: Device = { ...device, active: first.id }
     setDevice(next)
     saveDevice(next)
     setData(loadAll(first.id))
+    setDeskTab('desk')
     setView({ k: 'desk' })
   }
 
@@ -466,8 +516,8 @@ export default function App() {
       onSelect={setPkid}
       onBack={() => backRef.current()}
       onSetLimit={(id, min) => patchStudent(id, { limitMin: min })}
-      onSendHw={async (id, msg, photo) => {
-        const hw: Homework = { id: uid(), msg, photo, ts: Date.now(), done: false }
+      onSendHw={async (id, msg, media) => {
+        const hw: Homework = { id: uid(), msg, photo: media.photo, photoId: media.photoId, ts: Date.now(), done: false }
         if (id === active) setData((d) => ({ ...d, hw: [hw, ...d.hw].slice(0, 20) }))
         else saveHomework(id, [hw, ...loadHomework(id)])
         return ''
@@ -484,7 +534,10 @@ export default function App() {
         else saveProgress(id, { ...DEFAULT_PROGRESS })
       }}
       onRemove={(id) => {
-        for (const l of loadLessons(id)) if (l.imageId !== '') void removeImage(l.imageId)
+        const target = students.find((s) => s.id === id)
+        if (target?.av.startsWith('idb:')) void removeImage(target.av.slice(4))
+        for (const l of loadLessons(id)) for (const imgId of lessonImages(l)) void removeImage(imgId)
+        for (const h of loadHomework(id)) if (h.photoId) void removeImage(h.photoId)
         removeStudentData(id)
         setStudents((prev) => prev.filter((s) => s.id !== id))
         if (id === active) {
@@ -524,6 +577,7 @@ export default function App() {
       onBookAdd={(id, title, subject) => bookOp(id, { type: 'addBook', book: { id: uid(), title, subject } })}
       onBookArchive={(id, bookId, archived) => bookOp(id, { type: 'archiveBook', bookId, archived })}
       onBookDelete={(id, bookId) => bookOp(id, { type: 'deleteBook', bookId })}
+      onAddStarter={seedStarterFor}
       onExport={async (id) => (await exportStudent(id)).error}
       onImportFile={async (file) => {
         const r = await parseBackup(file)
@@ -589,8 +643,10 @@ export default function App() {
         cover={data.progress.covers[book.id] ?? {}}
         lessons={data.lessons.filter((l) => l.bookId === book.id)}
         onBack={() => setView({ k: 'desk' })}
-        onSavePages={(drafts, imageId) => setData((d) => ({ ...d, lessons: [...drafts.map((x) => newLesson(x, book.id, imageId)), ...d.lessons] }))}
-        onAskSave={(draft) => openLesson(newLesson(draft, book.id, ''), book.id)}
+        onSavePages={(drafts, imageIds) =>
+          setData((d) => ({ ...d, lessons: [...drafts.map((x) => newLesson(x, book.id, imageIds)), ...d.lessons] }))
+        }
+        onAskSave={(draft) => openLesson(newLesson(draft, book.id, []), book.id)}
         onOpenLesson={(id) => setView({ k: 'lesson', id, from: book.id })}
         onSignal={signal}
         onDelete={deleteLesson}
@@ -610,6 +666,9 @@ export default function App() {
         onAnswer={onAnswer}
         onSignal={signal}
         onTime={onTime}
+        onSaveExam={(id, exam: ExamItem[]) =>
+          setData((d) => ({ ...d, lessons: d.lessons.map((l) => (l.id === id ? { ...l, exam } : l)) }))
+        }
         onFinish={finishLesson}
         onAlbum={() => setView({ k: 'album' })}
       />
@@ -618,6 +677,26 @@ export default function App() {
     screen = <Album student={student} progress={data.progress} onBack={() => setView({ k: 'desk' })} />
   } else if (view.k === 'game') {
     screen = <Game student={student} lessons={liveLessons} onBack={() => setView({ k: 'desk' })} onWin={onGameWin} />
+  } else if (view.k === 'flash') {
+    screen = (
+      <FlashDuel
+        student={student}
+        progress={data.progress}
+        lessons={liveLessons}
+        onBack={() => setView({ k: 'desk' })}
+        onFinishRound={(score, bestCombo) => {
+          setData((d) => {
+            const counts = {
+              ...d.progress.counts,
+              flashBest: Math.max(d.progress.counts.flashBest ?? 0, score),
+              comboBest: Math.max(d.progress.counts.comboBest ?? 0, bestCombo),
+              ...(score >= 5 ? { flash: (d.progress.counts.flash ?? 0) + 1 } : {}),
+            }
+            return { ...d, progress: { ...d.progress, counts } }
+          })
+        }}
+      />
+    )
   } else if (view.k === 'missions') {
     screen = <Missions student={student} progress={data.progress} onBack={() => setView({ k: 'desk' })} />
   } else if (view.k === 'review') {
@@ -629,6 +708,8 @@ export default function App() {
   } else {
     screen = (
       <Desk
+        tab={deskTab}
+        onTab={setDeskTab}
         student={student}
         progress={data.progress}
         books={liveBooks}
@@ -642,9 +723,12 @@ export default function App() {
         onContinue={(id) => setView({ k: 'lesson', id, from: 'desk' })}
         onAlbum={() => setView({ k: 'album' })}
         onGame={() => setView({ k: 'game' })}
+        onFlash={() => setView({ k: 'flash' })}
+        onCare={() => setSheet({ k: 'care' })}
         onCustomize={() => setSheet({ k: 'custom' })}
         onAsk={() => setSheet({ k: 'ask' })}
         onAddBook={askAddBook}
+        onAddStarter={() => seedStarterFor(student.id)}
         onSnap={() => {
           const hasFree = data.lessons.some((l) => l.bookId === '')
           if (liveBooks.length === 0) askAddBook()
@@ -677,6 +761,15 @@ export default function App() {
   let sheetEl: React.ReactNode = null
   if (sheet && student && sheet.k === 'custom') {
     sheetEl = <CustomizeSheet student={student} progress={data.progress} onChange={(patch) => updateStudent(student.id, patch)} onClose={() => setSheet(null)} />
+  } else if (sheet && student && sheet.k === 'care') {
+    sheetEl = (
+      <CompanionCare
+        student={student}
+        progress={data.progress}
+        onCustomize={() => setSheet({ k: 'custom' })}
+        onClose={() => setSheet(null)}
+      />
+    )
   } else if (sheet && student && sheet.k === 'ask') {
     sheetEl = (
       <AskSheet
@@ -685,7 +778,7 @@ export default function App() {
         apiKey={apiKey}
         onDraft={(d) => {
           setData((x) => ({ ...x, memory: bumpSignal(x.memory, 'asked') }))
-          openLesson(newLesson(d, '', ''), 'desk')
+          openLesson(newLesson(d, '', []), 'desk')
         }}
         onClose={() => setSheet(null)}
       />
@@ -703,6 +796,9 @@ export default function App() {
         <h2 className="display">طالب جديد</h2>
         <StudentForm
           onSave={(s) => {
+            const bundle = createStarterBundle()
+            saveBooks(s.id, [bundle.book])
+            saveLessons(s.id, bundle.lessons)
             setStudents((prev) => [...prev, s])
             setSheet(null)
             if (view.k === 'parent') setPkid(s.id)

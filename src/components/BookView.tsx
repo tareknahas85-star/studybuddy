@@ -3,8 +3,11 @@ import { analyzePage, askMila } from '../lib/ai.ts'
 import type { LessonDraft } from '../lib/ai.ts'
 import { saveImage } from '../lib/archive.ts'
 import { COMPS } from '../lib/companions.ts'
+import { computeMapNodes } from '../lib/flash.ts'
 import { prepareImage } from '../lib/img.ts'
 import { stickerSvg } from '../lib/rewards.ts'
+import { matchesQuery } from '../lib/search.ts'
+import { sfxTap } from '../lib/sfx.ts'
 import type { Lesson, Memory, SignalKind, Student } from '../lib/store.ts'
 import { uid } from '../lib/store.ts'
 import { AR, Companion, Icon, Sheet, Sticker } from './ui.tsx'
@@ -25,7 +28,7 @@ interface Props {
   cover: { color?: string; sticker?: string }
   lessons: Lesson[]
   onBack: () => void
-  onSavePages: (drafts: LessonDraft[], imageId: string) => void
+  onSavePages: (drafts: LessonDraft[], imageIds: string[]) => void
   onAskSave: (draft: LessonDraft) => void
   onOpenLesson: (id: string) => void
   onSignal: (kind: SignalKind) => void
@@ -35,24 +38,28 @@ interface Props {
   onNeedParent: (then: () => void) => void
 }
 
-/** جوّا الكتاب: غلاف بينفتح، فهرس بالدروس، تصوير صفحة، وسؤال عن الكتاب. */
+const MAX_SHOTS = 3
+
+/** جوّا الكتاب: غلاف بينفتح، فهرس بالدروس، تصوير صفحة أو أكتر، وسؤال عن الكتاب. */
 export default function BookView(p: Props) {
   const { student, memory, apiKey, book, lessons } = p
   const comp = COMPS[student.comp]
   const [phase, setPhase] = useState<'closed' | 'opening' | 'open'>('closed')
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
-  const [shot, setShot] = useState<ShotState | null>(null)
+  const [shots, setShots] = useState<ShotState[]>([])
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirm, setConfirm] = useState<string | null>(null)
   const [askOpen, setAskOpen] = useState(false)
-  const shotRef = useRef<ShotState | null>(null)
+  const [tocQuery, setTocQuery] = useState('')
+  const [viewMode, setViewMode] = useState<'map' | 'list'>(() => (book.id === '' ? 'list' : 'map'))
+  const shotsRef = useRef<ShotState[]>([])
 
   useEffect(() => {
-    shotRef.current = shot
-  }, [shot])
+    shotsRef.current = shots
+  }, [shots])
 
   useEffect(() => {
     const a = window.setTimeout(() => setPhase('opening'), 250)
@@ -65,13 +72,15 @@ export default function BookView(p: Props) {
 
   useEffect(
     () => () => {
-      if (shotRef.current) URL.revokeObjectURL(shotRef.current.url)
+      for (const s of shotsRef.current) URL.revokeObjectURL(s.url)
     },
     [],
   )
 
   const coverColor = p.cover.color ?? book.color
   const settings = { grade: student.grade, comp: student.comp, name: student.name }
+  const visibleLessons = tocQuery.trim() === '' ? lessons : lessons.filter((l) => matchesQuery(`${l.title} ${l.summary}`, tocQuery))
+  const mapNodes = computeMapNodes(lessons)
 
   const ask = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -92,44 +101,62 @@ export default function BookView(p: Props) {
   }
 
   const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+    const files = Array.from(e.target.files ?? [])
     e.target.value = ''
-    if (!file) return
+    if (files.length === 0) return
     setError('')
     setNotice('')
-    const prep = await prepareImage(file)
-    if (!prep) {
-      setError('ما قدرنا نفتح الصورة. جرّب صورة تانية من المعرض.')
-      return
+    const room = Math.max(0, MAX_SHOTS - shotsRef.current.length)
+    if (room === 0) return
+    const added: ShotState[] = []
+    for (const file of files.slice(0, room)) {
+      const prep = await prepareImage(file)
+      if (!prep) {
+        setError('ما قدرنا نفتح وحدة من الصور. جرّب صورة تانية من المعرض.')
+        continue
+      }
+      added.push({ id: uid(), blob: prep.blob, dataUrl: prep.dataUrl, url: URL.createObjectURL(prep.blob) })
     }
-    if (shotRef.current) URL.revokeObjectURL(shotRef.current.url)
-    setShot({ id: uid(), blob: prep.blob, dataUrl: prep.dataUrl, url: URL.createObjectURL(prep.blob) })
+    if (added.length > 0) setShots((prev) => [...prev, ...added].slice(0, MAX_SHOTS))
   }
 
-  const dropShot = () => {
-    if (shot) URL.revokeObjectURL(shot.url)
-    setShot(null)
+  const dropShot = (id: string) => {
+    setShots((prev) => {
+      const target = prev.find((s) => s.id === id)
+      if (target) URL.revokeObjectURL(target.url)
+      return prev.filter((s) => s.id !== id)
+    })
   }
 
   const analyze = async () => {
-    if (!shot || reading) return
+    if (shots.length === 0 || reading) return
     setReading(true)
     setError('')
     setNotice('')
-    const res = await analyzePage({ apiKey, settings, memory, imageDataUrl: shot.dataUrl, bookTitle: book.id === '' ? undefined : book.title })
+    const res = await analyzePage({
+      apiKey,
+      settings,
+      memory,
+      images: shots.map((s) => s.dataUrl),
+      bookTitle: book.id === '' ? undefined : book.title,
+    })
     if (!res.ok) {
       setReading(false)
       setError(res.error)
       return
     }
-    const stored = await saveImage(shot.id, shot.blob)
-    p.onSavePages(res.data.lessons, stored ? shot.id : '')
+    const storedIds: string[] = []
+    for (const s of shots) {
+      const ok = await saveImage(s.id, s.blob)
+      if (ok) storedIds.push(s.id)
+      URL.revokeObjectURL(s.url)
+    }
+    p.onSavePages(res.data.lessons, storedIds)
     p.onSignal('photos')
     setReading(false)
-    URL.revokeObjectURL(shot.url)
-    setShot(null)
+    setShots([])
     const n = res.data.lessons.length
-    setNotice(n === 1 ? 'لزقنا الدرس بالفهرس، والصفحة محفوظة معو.' : `لقينا ${AR(n)} دروس بالصفحة ولزقناهم كلهم بالفهرس.`)
+    setNotice(n === 1 ? 'لزقنا الدرس بالفهرس، والصفحة محفوظة معو.' : `لقينا ${AR(n)} دروس ولزقناهم كلهم بالفهرس.`)
   }
 
   const target = lessons.find((l) => l.id === confirm)
@@ -181,16 +208,101 @@ export default function BookView(p: Props) {
           )}
 
           <div className="pages paper">
-            <h2 className="display" style={{ margin: 0, fontSize: 28 }}>
-              الفهرس
-            </h2>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <h2 className="display grow" style={{ margin: 0, fontSize: 28 }}>
+                {viewMode === 'map' && book.id !== '' ? 'خريطة الرحلة 🗺️' : 'الفهرس'}
+              </h2>
+              {lessons.length > 0 && book.id !== '' && (
+                <div className="map-toggle" role="tablist" aria-label="طريقة عرض الدروس">
+                  <button
+                    type="button"
+                    role="tab"
+                    className="btn small pick"
+                    aria-selected={viewMode === 'map'}
+                    aria-pressed={viewMode === 'map'}
+                    onClick={() => {
+                      sfxTap()
+                      setViewMode('map')
+                    }}
+                  >
+                    🗺️ الخريطة
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="btn small pick"
+                    aria-selected={viewMode === 'list'}
+                    aria-pressed={viewMode === 'list'}
+                    onClick={() => {
+                      sfxTap()
+                      setViewMode('list')
+                    }}
+                  >
+                    📋 الفهرس
+                  </button>
+                </div>
+              )}
+            </div>
+            {viewMode === 'list' && lessons.length >= 5 && (
+              <input
+                className="input"
+                style={{ minHeight: 44, fontSize: 16 }}
+                value={tocQuery}
+                onChange={(e) => setTocQuery(e.target.value)}
+                placeholder="دوّر بعنوان الدرس…"
+                aria-label="بحث بفهرس الدروس"
+              />
+            )}
             {lessons.length === 0 ? (
               <p className="muted bold" style={{ margin: 0, lineHeight: 1.7 }}>
                 لسا ما في دروس. صوّر أول صفحة أو اسأل {comp.name} عن شي بالكتاب.
               </p>
+            ) : viewMode === 'map' && book.id !== '' ? (
+              <div className="adv-map" aria-label="محطات رحلة الكتاب">
+                {mapNodes.map((node, i) => (
+                  <div className={`adv-step ${i % 2 === 1 ? 'alt' : ''}`} key={node.lesson.id}>
+                    {i > 0 && <div className="adv-connector" aria-hidden="true" />}
+                    <button
+                      type="button"
+                      className={`adv-card ${node.status}`}
+                      disabled={node.status === 'locked'}
+                      onClick={() => {
+                        sfxTap()
+                        p.onOpenLesson(node.lesson.id)
+                      }}
+                    >
+                      <span className="adv-badge">
+                        {node.status === 'done' ? (
+                          <Sticker id="star" size={38} rot={-6} />
+                        ) : node.status === 'current' ? (
+                          <Companion id={student.comp} acc={student.acc} size={46} mood="cheer" cls="bounce" />
+                        ) : (
+                          <Icon name="lock" size={20} />
+                        )}
+                      </span>
+                      <span className="adv-info">
+                        <b>
+                          {AR(node.index + 1)}. {node.lesson.title}
+                        </b>
+                        <small>
+                          {node.status === 'done'
+                            ? 'نجحت ١٠٠٪ ✅ (اضغط للمراجعة)'
+                            : node.status === 'current'
+                              ? 'محطتك الحالية — افتح وتحدّى!'
+                              : 'بتنفتح بعد ما تنجح بالمحطة اللي قبلها ١٠٠٪'}
+                        </small>
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : visibleLessons.length === 0 ? (
+              <p className="muted bold" style={{ margin: 0 }}>
+                ما لقينا درس بهالاسم. جرّب كلمة تانية.
+              </p>
             ) : (
               <ol className="toc-list">
-                {lessons.map((l, i) => (
+                {visibleLessons.map((l, i) => (
                   <li key={l.id} className="toc-item">
                     <button type="button" className="toc-row" onClick={() => p.onOpenLesson(l.id)}>
                       <span className="slot">
@@ -198,9 +310,14 @@ export default function BookView(p: Props) {
                       </span>
                       <span className="toc-title">{l.title}</span>
                       <span className="lead" />
-                      <span className="pg">{AR(lessons.length - i)}</span>
+                      <span className="pg">{AR(visibleLessons.length - i)}</span>
                     </button>
-                    <button type="button" className="icon-btn tiny" aria-label={`امسح ${l.title}`} onClick={() => (student.canEdit ? setConfirm(l.id) : p.onNeedParent(() => setConfirm(l.id)))}>
+                    <button
+                      type="button"
+                      className="icon-btn tiny"
+                      aria-label={`امسح ${l.title}`}
+                      onClick={() => (student.canEdit ? setConfirm(l.id) : p.onNeedParent(() => setConfirm(l.id)))}
+                    >
                       <Icon name="trash" size={18} />
                     </button>
                   </li>
@@ -209,31 +326,51 @@ export default function BookView(p: Props) {
             )}
 
             <div className="stack">
-              <h3 className="display" style={{ margin: 0, fontSize: 20 }}>
-                صوّر صفحة
-              </h3>
-              {shot ? (
+              <div className="row">
+                <h3 className="display grow" style={{ margin: 0, fontSize: 20 }}>
+                  صوّر صفحة
+                </h3>
+                {shots.length > 0 && (
+                  <span className="muted bold" style={{ fontSize: 13 }}>
+                    {AR(shots.length)} / {AR(MAX_SHOTS)} صفحات
+                  </span>
+                )}
+              </div>
+              {shots.length > 0 && (
                 <>
-                  <div className="taped-photo">
-                    <div className="tape" style={{ top: -10, left: '30%', transform: 'rotate(-4deg)' }} />
-                    <img src={shot.url} alt="الصفحة اللي صوّرتها" />
+                  <div className="shot-grid">
+                    {shots.map((s, i) => (
+                      <div className="shot-item" key={s.id}>
+                        <img src={s.url} alt={`صفحة ${AR(i + 1)}`} />
+                        <span className="shot-tag">صفحة {AR(i + 1)}</span>
+                        {!reading && (
+                          <button type="button" className="shot-rm" aria-label={`شيل صفحة ${AR(i + 1)}`} onClick={() => dropShot(s.id)}>
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
                     <button type="button" className="btn yellow grow" onClick={() => void analyze()} disabled={reading}>
-                      {reading ? 'عم نقرا الصفحة…' : 'حلّل الصفحة'}
+                      {reading ? 'عم نقرا الصفحات…' : shots.length === 1 ? 'حلّل الصفحة' : `حلّل الصفحات (${AR(shots.length)})`}
                     </button>
-                    <button type="button" className="btn" onClick={dropShot} disabled={reading}>
-                      غيّر
-                    </button>
+                    {shots.length < MAX_SHOTS && !reading && (
+                      <label className="btn small" style={{ cursor: 'pointer' }}>
+                        <Icon name="plus" size={18} /> أضف صفحة
+                        <input type="file" accept="image/*" capture="environment" onChange={(e) => void pick(e)} hidden />
+                      </label>
+                    )}
                   </div>
                   {reading && (
                     <div className="say-row">
                       <Companion id={student.comp} acc={student.acc} size={56} mood="think" />
-                      <div className="bubble grow">عم بقرا الصفحة وبرتّب الدروس… لحظة.</div>
+                      <div className="bubble grow">عم بقرا الصفحات وبرتّب الدروس… لحظة.</div>
                     </div>
                   )}
                 </>
-              ) : (
+              )}
+              {shots.length === 0 && (
                 <div className="row">
                   <label className="photo-card grow">
                     <Icon name="cam" size={28} sw={2} />
@@ -242,13 +379,13 @@ export default function BookView(p: Props) {
                   </label>
                   <label className="photo-card grow">
                     <Icon name="img" size={28} sw={2} />
-                    <span>من المعرض</span>
-                    <input type="file" accept="image/*" onChange={(e) => void pick(e)} hidden />
+                    <span>من المعرض (لحد ٣)</span>
+                    <input type="file" accept="image/*" multiple onChange={(e) => void pick(e)} hidden />
                   </label>
                 </div>
               )}
               <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-                من الكتاب أو الدفتر أو السبورة. بتصير دروس هون.
+                صورة أو لحد ٣ صفحات متقابلة (كتاب، دفتر، أو سبورة).
               </p>
             </div>
 
@@ -285,7 +422,7 @@ export default function BookView(p: Props) {
         <Sheet onClose={() => setConfirm(null)} label="مسح الدرس">
           <h2 className="display">نمسح «{target.title}»؟</h2>
           <p className="muted bold" style={{ margin: 0 }}>
-            بيروح الدرس والصفحة المحفوظة معو.
+            بيروح الدرس والصفحات المحفوظة معو.
           </p>
           <button
             type="button"

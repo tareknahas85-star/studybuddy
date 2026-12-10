@@ -1,7 +1,8 @@
 apply plugin: 'com.android.application'
 
-// رقم النسخة بيجي من package.json (٥٤.٠.٠ ← versionCode 54000) عشان ما يختلف عن الواجهة.
-def pkgVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+// رقم النسخة بيجي من package.json أو من متغيّر CI التلقائي (٥٥.٣.٠ ← versionCode 550300) عشان ما يختلف عن الواجهة.
+def rawVersion = System.getenv("APP_VERSION_OVERRIDE")
+def pkgVersion = (rawVersion != null && !rawVersion.trim().isEmpty()) ? rawVersion.trim() : new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 def vp = pkgVersion.tokenize('.').collect { it as int }
 
 android {
@@ -11,7 +12,7 @@ android {
         applicationId "com.studybuddy.family"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode vp[0] * 1000 + vp[1] * 100 + vp[2]
+        versionCode vp[0] * 10000 + vp[1] * 100 + vp[2]
         versionName pkgVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
