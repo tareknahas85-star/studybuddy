@@ -267,7 +267,7 @@ export default function App() {
 
   // ثيم الطالب المفتوح (وقسم الأهل بثيم هادي).
   useEffect(() => {
-    const kidScreen = ['desk', 'book', 'lesson', 'album', 'game', 'review', 'teach', 'read', 'missions'].includes(view.k)
+    const kidScreen = ['desk', 'book', 'lesson', 'album', 'game', 'flash', 'review', 'teach', 'read', 'missions'].includes(view.k)
     const skin = view.k === 'parent' ? 'parent' : kidScreen && student ? student.skin : 'notebook'
     document.documentElement.setAttribute('data-skin', skin)
   }, [view.k, student])

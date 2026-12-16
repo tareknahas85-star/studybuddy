@@ -79,7 +79,7 @@ export default function Desk(p: Props) {
   const lv = levelOf(progress.stars)
   const nu = nextUnlock(progress)
   const streak = currentStreak(progress)
-  const skinName = SKINS.find((k) => k.id === s.skin)?.n ?? 'دفتر المدرسة'
+  const skinName = SKINS.find((k) => k.id === s.skin)?.n ?? 'تانا لاب'
   const [sfxOn, setSfxOn] = useState(() => isSfxEnabled())
 
   const toggleSfx = () => {
@@ -239,7 +239,7 @@ export default function Desk(p: Props) {
           </section>
 
           <div className="quick-row">
-            <button type="button" className="btn" onClick={p.onSnap} disabled={p.limitReached}>
+            <button type="button" className="btn sky" onClick={p.onSnap} disabled={p.limitReached}>
               <Icon name="cam" size={20} /> صوّر صفحة
             </button>
             <button type="button" className="btn" onClick={p.onAsk} disabled={p.limitReached}>
