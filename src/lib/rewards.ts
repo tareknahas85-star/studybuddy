@@ -4,7 +4,7 @@ import type { AccId, CompId } from './companions.ts'
 import { currentStreak } from './store.ts'
 import type { Progress } from './store.ts'
 
-export type SkinId = 'notebook' | 'ocean' | 'forest' | 'sweets' | 'desert' | 'space' | 'sunset' | 'snow'
+export type SkinId = 'notebook' | 'tana-dark' | 'ocean' | 'forest' | 'sweets' | 'desert' | 'space' | 'sunset' | 'snow'
 
 export interface Sticker {
   n: string
@@ -79,7 +79,8 @@ export interface SkinInfo {
 }
 
 export const SKINS: SkinInfo[] = [
-  { id: 'notebook', n: 'دفتر المدرسة', cost: 0, desk: '#F4E3C8', paper: '#FFFDF6', bars: ['#FF8FA3', '#FFE36E', '#9BE3C4'] },
+  { id: 'notebook', n: 'تانا لاب', cost: 0, desk: '#E6EFFA', paper: '#F7F9FC', bars: ['#00B4D8', '#F4A261', '#F15A24'] },
+  { id: 'tana-dark', n: 'تانا لاب ليلي', cost: 0, desk: '#0B192C', paper: '#0F223D', bars: ['#00B4D8', '#F4A261', '#F15A24'] },
   { id: 'ocean', n: 'بحر', cost: 0, desk: '#BFE6F2', paper: '#F2FBFF', bars: ['#5BC0DE', '#FF9F80', '#FFE36E'] },
   { id: 'forest', n: 'غابة', cost: 12, desk: '#D8E7C2', paper: '#FBFAF1', bars: ['#7BC98F', '#8B6A43', '#FFB680'] },
   { id: 'sweets', n: 'حلويات', cost: 30, desk: '#FBD9E8', paper: '#FFF7FB', bars: ['#F7A8C8', '#B8A6FF', '#FFE36E'] },
@@ -109,14 +110,14 @@ export const ACC_ICON: Record<AccId, string> = {
 
 /** ألوان كعب الكتاب حسب المادة. */
 export const SUBJECT_COLOR: Record<string, string> = {
-  رياضيات: '#FF8FA3',
-  علوم: '#9BE3C4',
-  'لغة عربية': '#B8A6FF',
-  إنجليزي: '#8FC9FF',
-  اجتماعيات: '#FFB680',
-  'تربية إسلامية': '#FFE36E',
+  رياضيات: '#00B4D8',
+  علوم: '#5DE0D0',
+  'لغة عربية': '#F4A261',
+  إنجليزي: '#7CC6FE',
+  اجتماعيات: '#FF8A5B',
+  'تربية إسلامية': '#FFD166',
 }
-export const BOOK_COLORS = ['#FF8FA3', '#9BE3C4', '#B8A6FF', '#8FC9FF', '#FFE36E', '#FFB680']
+export const BOOK_COLORS = ['#00B4D8', '#F4A261', '#5DE0D0', '#FF8A5B', '#7CC6FE', '#FFD166']
 
 // ---------- فتح الأغراض: بالنجوم (من دروس الكتب بس) أو بالمهمّات ----------
 export type ItemKind = 'comp' | 'acc' | 'skin'

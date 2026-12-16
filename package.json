@@ -1,7 +1,7 @@
 {
   "name": "studybuddy",
   "private": true,
-  "version": "55.3.1",
+  "version": "55.4.0",
   "type": "module",
   "description": "StudyBuddy — رفيق دراسة عربي للأطفال: دفتر، تعلّم سقراطي، وقراءة صور الصفحات.",
   "scripts": {
