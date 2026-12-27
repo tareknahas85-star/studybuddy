@@ -10,11 +10,50 @@
 </p>
 <!-- TANA-LAB-BRAND-V2-END -->
 
-# StudyBuddy: رفيقك بالدراسة 📒
+<div align="center">
+
+# StudyBuddy
+
+**رفيقك بالدراسة: صوّر صفحة من الكتاب، بتصير درس خطوة بخطوة.** 📒
+*An Arabic study companion for kids: photograph a textbook page and it becomes a step-by-step lesson.*
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-D84A32.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/tareknahas85-star/studybuddy?color=D84A32)](https://github.com/tareknahas85-star/studybuddy/releases/latest)
+
+[بالعربي](#arabic) &nbsp;·&nbsp; [English](#english) &nbsp;·&nbsp; [📘 الدليل التفاعلي · Interactive guide](https://github.com/tareknahas85-star/studybuddy/releases/download/guide-v1.0.0/Studybuddy-Guide.html)
+
+</div>
+
+## لقطات من التطبيق · Screenshots
+
+| المكتب · Desk | الدردشة · Chat | التخصيص · Customize |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/desk.png" alt="StudyBuddy desk screen" width="240"> | <img src="docs/screenshots/chat.png" alt="StudyBuddy chat screen" width="240"> | <img src="docs/screenshots/customize.png" alt="StudyBuddy customize screen" width="240"> |
+
+<details>
+<summary><b>لقطات أكتر · More screenshots</b></summary>
+
+| المهمات · Missions | التحديث · Update | قسم الأهل · Parent area |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/missions.png" alt="StudyBuddy missions screen" width="240"> | <img src="docs/screenshots/update.png" alt="StudyBuddy update screen" width="240"> | <img src="docs/screenshots/parent.png" alt="StudyBuddy parent area" width="240"> |
+
+</details>
+
+---
+
+## ⚡ التحميل · Download
+
+**[⬇️ آخر نسخة APK · Latest APK](https://github.com/tareknahas85-star/studybuddy/releases/latest)** لأندرويد · *for Android*
+
+---
+
+<a id="arabic"></a>
+
+## 🇸🇾 بالعربي
 
 تطبيق أندرويد عربي لدراسة الأولاد. كل طالب إلو **رفيق** بيختاره، وكتب حقيقية بتنحط عالرف، ودروس بتنعمل من صور صفحات كتابو المدرسي بمساعدة جيميني. بلا إعلانات وبلا تتبّع، وكل الداتا على تلفون الطفل.
 
-## شو فيه
+### شو فيه
 
 - **رفقاء بيتفتحوا بالنجوم**: بودي وياسمينة من البداية، وبعدين سلحفوش وروبو وفانوس وميمي (قطة) ولولو (أرنب) وبندق (باندا) ودينو وبوبو (بومة). ومعهم إضافات وثيمات.
 - **مكتب وكتب حقيقية**: واجهة طالب بـ ٣ تبويبات (المكتب، تدرّب، جوائزي)، رف كتب، غلاف بينفتح، **خريطة رحلة بالمحطات** وفهرس بحث مع تصوير لحد ٣ صفحات لدرس واحد.
@@ -26,18 +65,51 @@
 - **نسخة احتياطية ZIP** لكل بيانات الطالب، وبترجّعها على أي تلفون.
 - **تحديث فوري من التطبيق**: بانر "في نسخة جديدة" عند الفتح أو الرجوع للتطبيق، وزر فحص وتنزيل فوري بضغطة وحدة من قسم الأهل. التحديث بيتثبّت فوق النسخة الحالية وبياناتك بتضل.
 
-## التثبيت
+### التثبيت
 
 1. نزّل الـAPK من صفحة [Releases](../../releases/latest) وثبّتو على تلفون الطفل.
 2. أول تشغيل: اختار رمز الأهل، وبعدين أدخل الطفل (اسمو، رفيقو، صورتو).
 3. من قسم الأهل (القفل فوق يسار): حط حد الوقت، والواجبات، وهدف الأسبوع، ومفتاح جيميني الخاص فيك من [Google AI Studio](https://aistudio.google.com/app/apikey) (حساب مجاني أو مدفوع — كل مستخدم بحسابو وحصتو المستقلة، مع دليل خطوة بخطوة جوّا التطبيق).
 
-## نقل البيانات لتلفون جديد
+### نقل البيانات لتلفون جديد
 
 1. من قسم الأهل ← نسخة احتياطية ← صدّر (ZIP).
 2. على التلفون الجديد: ثبّت التطبيق ← قسم الأهل ← استيراد نسخة.
 
-## للمطوّر
+---
+
+<a id="english"></a>
+
+## 🇬🇧 In English
+
+**StudyBuddy** is an Android study app for kids, in Arabic. Each student picks a **companion**, keeps real books on a shelf, and gets lessons made from photos of their own textbook pages with the help of Gemini. No ads, no tracking, and all data stays on the child's phone.
+
+### Features
+
+- **Companions unlocked with stars**: two from the start, then a turtle, a robot, a lantern, a cat, a rabbit, a panda, a dinosaur and an owl, plus accessories and themes.
+- **A desk with real books**: three student tabs (desk, practice, rewards), a bookshelf, a **journey map with stations**, and a searchable index. One lesson can use up to 3 page photos.
+- **Companion corner**: play with your companion and treat it, without spending stars.
+- **Page-by-page lessons and a 100% mastery test**: short explanations, "explain it differently", a **touch scratchpad** for working by hand, practice questions, then a **required test** before stars and stickers unlock.
+- **60-second lightning challenge**, spaced review, teach your companion, and read aloud.
+- **Ask the book**: answers limited to the book's pages, search across all lessons, a two-voice podcast of the lesson, and a story made from it.
+- **Parent area behind a PIN** (4 to 6 digits): progress, memory and books, controls (including a YouTube lock), and system and backup.
+- **ZIP backup** of all student data, which you can restore on any phone.
+- **In-app updates**: a banner when a new version is out, and one-tap download from the parent area. Your data stays.
+
+### Install
+
+1. Download the APK from [Releases](https://github.com/tareknahas85-star/studybuddy/releases/latest) and install it on the child's phone.
+2. On first start, choose the parent PIN, then add the child (name, companion, photo).
+3. In the parent area (the lock at the top left), set the time limit, homework, weekly goal, and your own Gemini key from [Google AI Studio](https://aistudio.google.com/app/apikey). A step-by-step guide is inside the app.
+
+### Move to a new phone
+
+1. Parent area → Backup → Export (ZIP).
+2. On the new phone, install the app → Parent area → Import a backup.
+
+---
+
+## Development · للمطورين
 
 ```bash
 npm ci --include=dev
@@ -58,6 +130,10 @@ src/
 tests/               # اختبارات المنطق
 ```
 
-## المساهمين
+## Credits · المساهمين
 
 Tarek Nahas، AI
+
+## License · الرخصة
+
+MIT © 2026 Tarek Nahas — see [LICENSE](LICENSE).
