@@ -15,6 +15,7 @@
 # StudyBuddy
 
 **رفيقك بالدراسة: صوّر صفحة من الكتاب، بتصير درس خطوة بخطوة.** 📒
+
 *An Arabic study companion for kids: photograph a textbook page and it becomes a step-by-step lesson.*
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-D84A32.svg)](LICENSE)
